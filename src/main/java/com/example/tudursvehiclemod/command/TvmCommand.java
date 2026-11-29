@@ -41,6 +41,7 @@ public final class TvmCommand {
 								.executes(ctx -> resetAllVehicleData(ctx.getSource()))
 								.then(Commands.literal("--all")
 										.executes(ctx -> cleanAllPersistedVehicleData(ctx.getSource())))))
+				.then(StatusEffectCommand.build())
 				.then(Commands.literal("unloadchunks")
 						.executes(ctx -> unloadChunks(ctx.getSource())))
 				.then(Commands.literal("debug")

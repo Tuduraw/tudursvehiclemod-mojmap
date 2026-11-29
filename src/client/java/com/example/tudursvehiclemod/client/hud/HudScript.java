@@ -6,7 +6,13 @@ import java.util.Locale;
 import net.minecraft.resources.Identifier;
 
 /** A single parsed HUD script (one.txt file's worth of commands). */
-public record HudScript(List<HudCommand> commands, boolean referencesMortarDistance) {
+public record HudScript(List<HudCommand> commands, boolean referencesMortarDistance, boolean referencesStatusEffects) {
+
+	/** referencesStatusEffects: whether the script's text uses a status_ variable (client.VehicleHud then leaves the status effects to it). */
+	public HudScript(List<HudCommand> commands, boolean referencesMortarDistance) {
+		this(commands, referencesMortarDistance, false);
+	}
+
 
 	/** Parses one script file's full text into a command list. Malformed individual lines are logged and skipped rather than failing the whole file. */
 	public static HudScript parse(Identifier sourceForLogging, String text) {
@@ -48,7 +54,8 @@ public record HudScript(List<HudCommand> commands, boolean referencesMortarDista
 			}
 		}
 		boolean referencesMortarDistance = text.toLowerCase(Locale.ROOT).contains("mortar_distance");
-		return new HudScript(commands, referencesMortarDistance);
+		boolean referencesStatusEffects = text.toLowerCase(Locale.ROOT).contains("status_");
+		return new HudScript(commands, referencesMortarDistance, referencesStatusEffects);
 	}
 
 	private static void parseLine(Identifier source, String line, List<HudCommand> out) {

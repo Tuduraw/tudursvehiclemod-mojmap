@@ -19,6 +19,10 @@ public class TvmTestClient implements ClientModInitializer {
 
 	@Override
 	public void onInitializeClient() {
+		if (System.getProperty("tvmtest.statuscheck") != null) {
+			ClientTickEvents.END_CLIENT_TICK.register(this::statusCheckTick);
+			return;
+		}
 		if (System.getProperty("tvmtest.seatcheck") != null) {
 			ClientTickEvents.END_CLIENT_TICK.register(this::seatCheckTick);
 			return;
@@ -39,6 +43,39 @@ public class TvmTestClient implements ClientModInitializer {
 			return;
 		}
 		ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+	}
+
+	// ------------------------------------------------------------------ status effects
+	// -Dtvmtest.statuscheck=1: while riding a vehicle, every 20 ticks logs its synced status effects ("STATUSCHECK": severities, manual-repair flags, speed multiplier, a repair under way and the HUD variables), presses the repair key (sends the payload) at ride tick 60 and again at 400, takes screenshots at 90 and 300, and quits after 700 ticks.
+	int statusTicks;
+
+	void statusCheckTick(MinecraftClient client) {
+		if (client.world == null || client.player == null) {
+			return;
+		}
+		if (!(client.player.getVehicle() instanceof com.example.tudursvehiclemod.entity.AbstractVehicleEntity v)) {
+			return;
+		}
+		statusTicks++;
+		if (statusTicks == 60 || statusTicks == 400) {
+			net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(new com.example.tudursvehiclemod.network.StatusRepairPayload());
+			TvmTest.LOG.info("[tvmtest] STATUSCHECK t={} pressed repair", statusTicks);
+		}
+		if (statusTicks % 20 == 0) {
+			var vars = com.example.tudursvehiclemod.client.hud.HudVariables.build(client, client.player, v);
+			StringBuilder sb = new StringBuilder();
+			for (var type : com.example.tudursvehiclemod.entity.status.StatusEffectType.values()) {
+				sb.append(type.id).append('=').append(vars.get("status_" + type.id).intValue()).append(vars.get("status_" + type.id + "_manual") > 0 ? "M" : "").append(' ');
+			}
+			TvmTest.LOG.info("[tvmtest] STATUSCHECK t={} {}max={} speedMul={} repairing={} progress={} pos={}", statusTicks, sb, vars.get("status_max").intValue(),
+					r(v.tudursvehiclemod$getStatusSpeedMultiplier()), Integer.toBinaryString(v.tudursvehiclemod$getStatusRepairingBits()), r(v.tudursvehiclemod$getStatusRepairProgress()), v.getBlockPos().toShortString());
+		}
+		if (statusTicks == 90 || statusTicks == 300) {
+			net.minecraft.client.util.ScreenshotRecorder.saveScreenshot(client.runDirectory, "status-" + statusTicks + ".png", client.getFramebuffer(), 1, text -> {});
+		}
+		if (statusTicks >= 700) {
+			client.scheduleStop();
+		}
 	}
 
 	// ------------------------------------------------------------------ seats and camera positions

@@ -46,6 +46,8 @@ public class VehicleModClient implements ClientModInitializer {
 	/** MC Heli's own multi-CameraPosition doc - see AbstractVehicleEntity's own tudursvehiclemod$cycleCameraPosition() doc for why this needs its own key rather than reusing 'H', which MC Heli itself does but which this project had already assigned to hatch/canopy toggle. */
 	private static KeyMapping cameraSwitchKey;
 	private static KeyMapping gearToggleKey;
+	/** Repairs the vehicle's worst status effect by hand (entity.status.VehicleStatusEffects.requestManualRepair()) - or stops the repair under way. */
+	private static KeyMapping statusRepairKey;
 	private static KeyMapping droneRecordingToggleKey;
 	private static KeyMapping vtolModeToggleKey;
 	/** Dispenses this vehicle's own flares/countermeasures. */
@@ -426,6 +428,14 @@ public class VehicleModClient implements ClientModInitializer {
 				category
 		));
 
+		// Repairs a status effect (fire, flooding, engine failure, fuel leak) by hand: Backspace by default - every letter key is already taken by this mod, its addons or the game.
+		statusRepairKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+				"key.tudursvehiclemod.status_repair",
+				InputConstants.Type.KEYSYM,
+				GLFW.GLFW_KEY_BACKSPACE,
+				category
+		));
+
 		// Toggles drone route recording mode while riding a vehicle with a DroneRouteBookItem in the offhand - see network.ToggleDroneRecordingPayload's own doc.
 		droneRecordingToggleKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
 				"key.tudursvehiclemod.drone_recording_toggle",
@@ -714,6 +724,13 @@ public class VehicleModClient implements ClientModInitializer {
 				}
 			}
 
+			// Server-decided: it checks the vehicle stands still and the player has the repair item (entity.status.VehicleStatusEffects.requestManualRepair()).
+			if (statusRepairKey.consumeClick()) {
+				if (client.player != null && client.player.getVehicle() instanceof com.example.tudursvehiclemod.entity.AbstractVehicleEntity) {
+					ClientPlayNetworking.send(new com.example.tudursvehiclemod.network.StatusRepairPayload());
+				}
+			}
+
 			if (openVehicleMenuKey.consumeClick()) {
 				if (client.player != null && tudursvehiclemod$getClientEffectiveVehicle(client.player) != null) {
 					ClientPlayNetworking.send(new com.example.tudursvehiclemod.network.OpenVehicleMenuPayload());
@@ -990,6 +1007,10 @@ public class VehicleModClient implements ClientModInitializer {
 		VehicleHud.register();
 		com.example.tudursvehiclemod.client.sound.AddonSoundLoader.register();
 		com.example.tudursvehiclemod.client.AddonLangLoader.register();
+
+		net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.registerGlobalReceiver(
+				com.example.tudursvehiclemod.network.StatusEffectEventPayload.ID, (payload, context) ->
+						context.client().execute(() -> StatusEffectNotifications.show(context.client(), payload)));
 
 		net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.registerGlobalReceiver(
 				com.example.tudursvehiclemod.network.WeaponFireSoundPayload.ID, (payload, context) ->

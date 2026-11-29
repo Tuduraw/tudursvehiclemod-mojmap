@@ -239,6 +239,7 @@ it stood, and packing away a destroyed wreck gives no item back.
 | K | Open the vehicle menu (fuel/ammo resupply, cargo, weapon tabs) |
 | J | Start/stop waypoint recording while holding the Drone Route Book in the offhand |
 | M (hold 1s) | Toggle manual mode (disables auto-levelling) |
+| Backspace | Start/stop a manual repair of a status effect (see "Status effects") |
 
 ### Creative tab
 
@@ -902,6 +903,66 @@ pending).
 
 ---
 
+## Status effects (fire, flooding, engine failure, fuel leak)
+
+A hit from a weapon's projectile or an explosion may give the vehicle a status effect. Status effects are kept apart from the vehicle's health (HP) and are repaired separately from it. Damage that isn't a hit (a crash, a collision, sinking) doesn't cause them.
+
+| Status effect | Which vehicles | Effect |
+|---|---|---|
+| Fire (`fire`) | All | Damage every second, a fraction of max health. Flames and smoke |
+| Flooding (`flooding`) | Ships and submarines only | Lower top speed. From serious up, damage every second as well |
+| Engine failure (`engine_failure`) | All but static emplacements | Lower top speed. At critical the engine stops and the vehicle barely moves (speed x0.05) |
+| Fuel leak (`fuel_leak`) | Vehicles with fuel | Loses a fraction of max fuel every second |
+
+- **Severity**: each status effect comes in three severities: light, serious and critical. The higher, the stronger its effect, and also (the defaults, Normal):
+  - **More damage taken**: by the worst status effect, hits do more damage (serious x1.1, critical x1.25)
+  - **Time until it goes away on its own**: light 10 s, serious 20 s. Critical never goes away on its own: it needs a manual repair
+  - **Repairing a critical one**: only with the vehicle stopped
+  - A roll of a worse severity than the vehicle already has makes it worse
+- **Manual repair (default: Backspace)**: think of it as the vehicle's own on-board repair kit. Pressing the key while riding repairs **all** the vehicle's status effects together
+  - **Repairing on the move**: light and serious ones can be repaired while flying or driving. Only critical ones need the vehicle stopped on the ground or in the water; pressing the key on the move repairs all but those
+  - **Repair items**: each status effect uses up a number by its severity (default: iron ingots, light 1, serious 2, critical 3), several together the sum. Not used up in creative mode
+  - **Too few items**: those that would last longest are repaired first (never going away on their own first, then the most auto-repair time left; among equals the worse), as many as the items cover
+  - **Repair time**: at once by default (Normal). On Hard and Realistic it takes time by severity (light 3 s, serious 6 s, critical 10 s): the repairs started together each finish after their own time (using up their items then)
+    - If the vehicle moves during a critical one's repair, only that repair stops; the rest go on
+    - Pressing the key during a repair adds the status effects caused since. With none to add, it stops the repair
+    - One that gets worse during its repair is repaired at its new severity's time and item count. One that goes away on its own leaves the repair (using up no items)
+    - The repair stops if the player who began it gets out
+  - The vehicle menu's repair (of health) doesn't remove status effects. A destroyed vehicle loses all of them
+- **Notifications**: a status effect appearing, getting worse or going away is shown in chat by default (client setting `statusEffectChatNotification` turns it off). The repair key's results appear above the hotbar
+- **HUD**: the vehicle's status effects are listed at the top left of the screen (client setting `showStatusEffectHud`), tagged "repair when stopped" (critical), "manual repair" (won't go away on its own) or "Repairing", with a progress bar under the list during a timed repair. HUD scripts can read them through the `status_` variables ([Readme_HUD.md](Readme_HUD.md))
+- **Saving**: status effects are saved with the vehicle and carry on after it reloads
+
+### Difficulty (chance presets)
+
+The chances and repair times come from the difficulty chosen in the server setting `statusEffects` (also on the server settings screen, "Status effect difficulty").
+
+| Difficulty | Meaning |
+|---|---|
+| Casual | No status effects |
+| Easy | Light ones only (at Normal's chances) |
+| Normal (default) | The standard chances and repair times. Manual repairs are instant |
+| Hard | More often, and the worse ones far more often (light x1.25, serious x2, critical x3 Normal's chances). Manual repairs take time |
+| Realistic | As Hard, and nothing goes away on its own (everything needs a manual repair) |
+| Custom | The values written in the config file's `statusEffects.custom`, for each kind and severity |
+
+See "Status effects (`statusEffects`)" in [Readme_cfg.md](Readme_cfg.md) for every item.
+
+### Per-world settings (`/tvm statuseffects`)
+
+A world can have its own difficulty (operators only). A world with its own settings uses them instead of the server setting `statusEffects`.
+
+| Command | Meaning |
+|---|---|
+| `/tvm statuseffects` | Shows the difficulty in play, and whether it is the world's own or the server setting |
+| `/tvm statuseffects world <difficulty>` | Gives this world its own difficulty, in `data/tudursvehiclemod_status_effects.json` in the world's folder (the first time, Custom's values are copied from the server setting) |
+| `/tvm statuseffects world reset` | Removes the world's own settings: the server setting applies again |
+| `/tvm statuseffects reload` | Re-reads the world's settings file after editing it by hand |
+| `/tvm statuseffects inflict <kind> <severity>` | Gives the vehicle you ride a status effect (for trying them out; severity 0 removes it) |
+| `/tvm statuseffects clear` | Removes every status effect from the vehicle you ride |
+
+---
+
 ## Sound system
 
 A custom sound loading/playback system matching MCHeli's own
@@ -1160,8 +1221,10 @@ this project's own `VehicleDefinition` JSON format.
   a visual gap with MC Heli's own placement
 - **CameraPosition**: carries the riding camera position over from MC
   Heli's own `CameraPosition`/`AddGunnerSeat` camera coordinates
-  (switchable with a dedicated key if several CameraPosition entries are
-  configured)
+  (switchable with the C key if several CameraPosition entries are
+  configured). The 4th value ("always view from the camera",
+  `force_camera`) and the 5th/6th angles (`fixed_yaw`/`fixed_pitch`) are
+  carried over too, and work
 - **`OnGroundPitch`**: read case-insensitively (since MC Heli itself is
   case-insensitive, every field name in the config file is normalized to
   lowercase for comparison)
@@ -1191,6 +1254,26 @@ this project's own `VehicleDefinition` JSON format.
   editing the original `.txt` file directly (`/reload` applies it) - no
   re-conversion needed. Falls back to a default if the file can't be
   found (`WeaponStats.FALLBACK`)
+- **`BoundingBox` damage multipliers**: a `BoundingBox` whose 6th value
+  (damage multiplier) isn't 1.0 becomes a damage zone (`damage_zones`):
+  its centre, width (X and Z) and height make the box, its multiplier is
+  multiplied by the vehicle's own `ArmorDamageFactor` (for the same result
+  as MC Heli) and its minimum damage is `ArmorMinDamage`. MC Heli's
+  `BoundingBox` was the hit detection itself; this project's hit detection
+  uses the model's shape, so after conversion a box only sets the damage
+  multiplier where a hit lands. A 1.0 box would repeat the vehicle's own
+  settings, so it isn't written
+- **Other directives**: `DefaultFreelook` -> `default_freelook`,
+  `Regeneration` -> `regeneration`, `FlareType` -> `flare_type`,
+  `TargetDrone` -> `is_target_drone`, `UAV`/`SmallUAV` -> `is_uav`,
+  `UnmountPosition` -> every seat's dismount position
+  (`dismount_x/y/z`), `Gravity` -> `gravity` (aircraft, VTOL and cars
+  only: a helicopter doesn't use the setting, and this project's own
+  buoyancy replaces it for ships and submarines)
+- **Report of what isn't converted**: directives with no equivalent in
+  this project (`ThirdPersonDist`, `CameraZoom`, `EnableNightVision`,
+  `Stealth`, `Invulnerable`, `CanRide` and others) found in a vehicle's
+  file are listed on that vehicle's line in `convert_report.txt`
 - **Bullet model**: reads a weapon's own `ModelBullet = <name>`, relocating
   `assets/mcheli/models/bullets/*.obj`/`assets/mcheli/textures/bullets/*.png`
   into `models/obj/`/`textures/vehicle/` with a `bullet_` prefix (since

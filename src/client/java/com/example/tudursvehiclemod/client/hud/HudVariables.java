@@ -252,6 +252,20 @@ public final class HudVariables {
 		}
 		vars.put("gear_deployed", vehicle.tudursvehiclemod$supportsLandingGearDisplay() && vehicle.isGearDeployed() ? 1.0 : 0.0);
 		vars.put("standby", vehicle instanceof com.example.tudursvehiclemod.entity.AircraftEntity aircraft && aircraft.tudursvehiclemod$isStandby() ? 1.0 : 0.0);
+		// Status effects (entity.status): each one's severity (0 none, 1-3), whether it needs a manual repair, whether it is in the timed repair under way, the worst, and that repair.
+		int statusBits = vehicle.tudursvehiclemod$getStatusBits();
+		int repairingBits = vehicle.tudursvehiclemod$getStatusRepairingBits();
+		int worstStatus = 0;
+		for (com.example.tudursvehiclemod.entity.status.StatusEffectType type : com.example.tudursvehiclemod.entity.status.StatusEffectType.values()) {
+			int severity = com.example.tudursvehiclemod.entity.status.VehicleStatusEffects.severityFromBits(statusBits, type);
+			vars.put("status_" + type.id, (double) severity);
+			vars.put("status_" + type.id + "_manual", com.example.tudursvehiclemod.entity.status.VehicleStatusEffects.needsManualRepairFromBits(statusBits, type) ? 1.0 : 0.0);
+			vars.put("status_" + type.id + "_repairing", severity > 0 && com.example.tudursvehiclemod.entity.status.VehicleStatusEffects.isRepairingFromBits(repairingBits, type) ? 1.0 : 0.0);
+			worstStatus = Math.max(worstStatus, severity);
+		}
+		vars.put("status_max", (double) worstStatus);
+		vars.put("status_repairing", repairingBits != 0 ? 1.0 : 0.0);
+		vars.put("status_repair_progress", (double) vehicle.tudursvehiclemod$getStatusRepairProgress());
 		// speed: this vehicle's own tracked "airspeed" (getCruiseSpeed()), NOT raw getVelocity().length() - but only for its pilot. getCruiseSpeed() is advanced on the client only while THIS client is flying it, so in any other seat it stayed frozen at the value from the moment of changing seats. Anyone else gets the actual forward speed instead (the same forward-component measure the cruise speed is seeded from when a pilot takes the controls).
 		double speed;
 		if (vehicle.getControllingPassenger() == player) {

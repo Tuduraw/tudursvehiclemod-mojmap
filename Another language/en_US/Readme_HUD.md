@@ -208,6 +208,31 @@ Every coordinate is relative to the screen's own center
 | `fuel` | Fuel as a fraction (0-1) |
 | `low_fuel` | Alternates between 1 and 0 at a blinking interval when fuel is low |
 
+### Status effects
+The status effects from hits (README "Status effects"). `<kind>` is one of `fire`, `flooding`, `engine_failure` and `fuel_leak`.
+
+| Variable | Meaning |
+|---|---|
+| `status_<kind>` | That status effect's severity (0: none, 1: light, 2: serious, 3: critical). For example `status_fire` |
+| `status_<kind>_manual` | Whether that status effect won't go away on its own and needs a manual repair (0/1). For example `status_engine_failure_manual` |
+| `status_<kind>_repairing` | Whether that status effect is in a timed manual repair (Hard, Realistic) under way (0/1). For example `status_fire_repairing` |
+| `status_max` | The highest severity among the status effects the vehicle has (0-3). 3 (critical) can only be repaired with the vehicle stopped |
+| `status_repairing` | Whether a timed manual repair is under way (0/1). Always 0 for instant repairs |
+| `status_repair_progress` | The progress of the whole manual repair under way (0-1; 1 when the last one finishes) |
+
+When a variable starting with `status_` appears anywhere in the HUD script (including sub-scripts it `Call`s), the built-in status effect list at the top left (client setting `showStatusEffectHud`) isn't drawn, and the script's own display is used instead.
+
+```
+If = status_fire > 0
+  Color = 255, 255, 85, 0
+  DrawString = -150, -100, "FIRE LV%d", status_fire
+EndIf
+If = status_repairing
+  Color = 255, 0, 255, 0
+  DrawRect = -150, -90, 50 * status_repair_progress, 3
+EndIf
+```
+
 ### Control input
 | Variable | Meaning |
 |---|---|

@@ -21,6 +21,9 @@ public class VehicleMod implements ModInitializer {
 	@Override
 	public void onInitialize() {
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.register(started -> server = started);
+		// A world's own status effect settings, if it has them (entity.status.StatusEffectSettings).
+		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.register(com.example.tudursvehiclemod.entity.status.StatusEffectSettings::onServerStarted);
+		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(stopped -> com.example.tudursvehiclemod.entity.status.StatusEffectSettings.onServerStopped());
 
 		// WEAPON_AMMO_SYNC (the client-visible synced string) is only ever rewritten on specific events (fire, reload-tick completion,..), never automatically just because the weapon *definitions* themselves got reloaded. Forces every currently-loaded vehicle to re-sync its own (unchanged, still-correct) ammo state to the client right here instead, so the HUD/AmmoPart visibility catch up immediately rather than waiting on the next such event.
 		Runnable resyncAllVehicleAmmo = () -> {

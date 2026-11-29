@@ -64,6 +64,18 @@ final class ZoneTest {
 		v.tudursvehiclemod$setHealth(v.getMaxHealth());
 	}
 
+	/** /tvmtest zoneat "<vehicle>" <x> <y> <z> <damage>: one hit of that damage at that point (model coordinates) on a fresh vehicle - for checking any vehicle's damage zones (a converted MC Heli BoundingBox, say). Logs "ZONE at lost=". */
+	static void at(TvmTest t, ServerWorld world, String vehicleId, double x, double y, double z, float damage) {
+		world.setChunkForced(3000 >> 4, 2900 >> 4, true);
+		AbstractVehicleEntity v = t.spawn(world, Identifier.of(vehicleId), new Vec3d(3000.5, TvmTest.GROUND_Y, 2900.5));
+		org.joml.Vector3f w = new org.joml.Vector3f((float) x, (float) y, (float) z).mul(v.getDefinition().scale());
+		v.tudursvehiclemod$getCurrentRotationForRendering().transform(w);
+		float before = v.getHealth();
+		v.tudursvehiclemod$hurtAt(world, world.getDamageSources().generic(), damage, new Vec3d(v.getX() + w.x, v.getY() + w.y, v.getZ() + w.z));
+		TvmTest.LOG.info("[tvmtest] ZONE at {},{},{} damage={} lost={}", x, y, z, damage, Math.round((before - v.getHealth()) * 100) / 100.0);
+		v.discard();
+	}
+
 	/** /tvmtest zoneshow "<vehicle>": one to look at, 10 blocks east of where /tvmtest farveh puts the player (client -Dtvmtest.hitmesh=1 draws its zones). */
 	static void show(TvmTest t, ServerWorld world, String vehicleId) {
 		AbstractVehicleEntity v = t.spawn(world, Identifier.of(vehicleId), new Vec3d(-3010.5, TvmTest.GROUND_Y, 0.5));

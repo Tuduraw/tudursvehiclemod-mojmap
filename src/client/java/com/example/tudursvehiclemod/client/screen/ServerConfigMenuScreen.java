@@ -146,6 +146,14 @@ public class ServerConfigMenuScreen extends Screen {
 					}
 				}));
 
+		// The status effect difficulty (entity.status.StatusEffectDifficulty), cycled. A world with its own ("/tvm statuseffects world") ignores this one - shown in the label.
+		entries.add(new ConfigEntry(
+				Component.translatable(com.example.tudursvehiclemod.entity.status.StatusEffectSettings.hasWorldSettings()
+								? "gui.tudursvehiclemod.server_config.status_effect_difficulty.world_override" : "gui.tudursvehiclemod.server_config.status_effect_difficulty",
+						Component.translatable("gui.tudursvehiclemod.status_difficulty." + tudursvehiclemod$statusDifficulty(config).id())),
+				"gui.tudursvehiclemod.server_config.status_effect_difficulty.tooltip",
+				() -> config.statusEffects.difficulty = tudursvehiclemod$statusDifficulty(config).next().id()));
+
 		entries.add(new ConfigEntry(
 				Component.translatable("gui.tudursvehiclemod.server_config.autopilot_collision_avoidance",
 						Component.translatable(config.autopilotCollisionAvoidance ? "options.on" : "options.off")),
@@ -263,6 +271,15 @@ public class ServerConfigMenuScreen extends Screen {
 		String number = value == Math.rint(value) ? String.format(java.util.Locale.ROOT, "%.1f", value)
 				: String.format(java.util.Locale.ROOT, "%s", (float) value);
 		return "x" + number;
+	}
+
+	/** The server config's status effect difficulty (making the block if a hand-edited file left it out). */
+	private static com.example.tudursvehiclemod.entity.status.StatusEffectDifficulty tudursvehiclemod$statusDifficulty(VehicleModServerConfig config) {
+		if (config.statusEffects == null) {
+			config.statusEffects = new com.example.tudursvehiclemod.entity.status.StatusEffectSettings.Block();
+		}
+		com.example.tudursvehiclemod.entity.status.StatusEffectDifficulty difficulty = com.example.tudursvehiclemod.entity.status.StatusEffectDifficulty.byId(config.statusEffects.difficulty);
+		return difficulty != null ? difficulty : com.example.tudursvehiclemod.entity.status.StatusEffectDifficulty.NORMAL;
 	}
 
 	/** Adds one row and returns the next row's own Y - identical pattern to ConfigMenuScreen's own tudursvehiclemod$addRow(), except this saves VehicleModServerConfig instead. */

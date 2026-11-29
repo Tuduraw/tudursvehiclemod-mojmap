@@ -192,6 +192,31 @@ If = lock_progress > 0 && !locked
 | `fuel` | 燃料の割合(0〜1) |
 | `low_fuel` | 燃料低下時、点滅間隔で1と0を交互に返す |
 
+### 状態異常
+被弾時の状態異常(README「状態異常」)です。`<種類>`は`fire`(火災)・`flooding`(浸水)・`engine_failure`(機関損傷)・`fuel_leak`(燃料漏れ)のいずれかです。
+
+| 変数名 | 内容 |
+|---|---|
+| `status_<種類>` | その状態異常の重大度(0: なし、1: 軽度、2: 中度、3: 重度)。例: `status_fire` |
+| `status_<種類>_manual` | その状態異常が自動では回復せず、手動修理が必要か(0/1)。例: `status_engine_failure_manual` |
+| `status_<種類>_repairing` | その状態異常が時間のかかる手動修理(Hard・Realistic)の修理中か(0/1)。例: `status_fire_repairing` |
+| `status_max` | 発生中の状態異常のうち最も高い重大度(0〜3)。3(重度)は機体を停止しないと手動修理できません |
+| `status_repairing` | 時間のかかる手動修理を実行中か(0/1)。即時の修理では常に0です |
+| `status_repair_progress` | 実行中の手動修理全体の進捗(0〜1。最後に終わる状態異常の完了で1) |
+
+HUDスクリプト(`Call`で呼び出すサブスクリプトを含む)のどこかに`status_`で始まる変数が書かれている場合、画面左上の状態異常一覧(クライアント設定`showStatusEffectHud`)は表示されず、スクリプト側の表示に任せます。
+
+```
+If = status_fire > 0
+  Color = 255, 255, 85, 0
+  DrawString = -150, -100, "FIRE LV%d", status_fire
+EndIf
+If = status_repairing
+  Color = 255, 0, 255, 0
+  DrawRect = -150, -90, 50 * status_repair_progress, 3
+EndIf
+```
+
 ### 操縦入力
 | 変数名 | 内容 |
 |---|---|

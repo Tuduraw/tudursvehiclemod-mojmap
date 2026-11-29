@@ -86,6 +86,9 @@ public final class VehicleModServerConfig {
 	/** Aircraft flying themselves (CAS strikes, carrier aircraft, drones, formations) steer clear of the other vehicles around them - wingmen, their mothership - taking each as a box the size of its model (entity.CollisionAvoidance). On by default. */
 	public boolean autopilotCollisionAvoidance = true;
 
+	/** Status effects (fire, flooding, engine failure, fuel leak - entity.status): "difficulty" (casual / easy / normal / hard / realistic / custom - StatusEffectDifficulty) and the "custom" values used when it is "custom" (entity.status.StatusEffectValues). A world can have its own instead ("/tvm statuseffects world <difficulty>" - StatusEffectSettings). Read fresh, so a change applies at once. */
+	public com.example.tudursvehiclemod.entity.status.StatusEffectSettings.Block statusEffects = new com.example.tudursvehiclemod.entity.status.StatusEffectSettings.Block();
+
 	/** Tells players about vehicles beyond the range the game sends entities in, so that clients with an LOD mod (and renderFarVehicles on) can draw them over its distant terrain (entity.FarVehicleSync). Off by default: it lets players see where far-away vehicles are. */
 	public boolean farVehicleSyncEnabled = false;
 

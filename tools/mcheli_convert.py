@@ -40,21 +40,36 @@ WHAT THIS DOES AND DOES NOT CONVERT
     VehicleDefinition:
       - entity_type   : from the source folder (helicopters/planes -> air,
                         tanks/vehicles -> ground)
-      - model/texture : the vehicle's main <name>.obj + <name>.png only - NOT the
-                        separate hatch/landing-gear/turret-part sub-models (this
-                        project's renderer draws one static mesh, not an articulated
-                        multi-part rig)
+      - model/texture : the vehicle's main <name>.obj (or .mqo, converted) +
+                        <name>.png, with its "<name>_<part>.obj" part files merged
+                        in as named groups, which spinning/toggle/weapon parts
+                        animate
       - max_speed     : from Speed
       - width/height  : from the union of all Boundingbox entries (approximate -
                         MC Heli's own EntityWidth/EntityHeight is NOT the vehicle's
                         hitbox, it's the RIDDEN PLAYER's render size, so it is not
                         used here)
       - step_height   : from StepHeight (falls back to 1.0)
-      - seats         : from AddSeat / AddGunnerSeat (position only; camera/turret
-                        behaviour is dropped)
-      - weapons       : from AddWeapon, cross-referenced against weapons/<name>.txt
-                        for Power (damage) / Acceleration (velocity) / Delay
-                        (cooldown) - ammo, explosions, guidance, sound etc. are ignored
+      - seats         : from AddSeat / AddGunnerSeat, with CameraPosition /
+                        AddGunnerSeat's own camera as camera_positions (all of
+                        CameraPosition's values, including force_camera and the
+                        fixed angles), and UnmountPosition as every seat's
+                        dismount_x/y/z
+      - damage_zones  : from BoundingBox entries whose damage multiplier (6th
+                        value) isn't 1.0 - see build_damage_zones()
+      - armor         : MaxHp / ArmorDamageFactor / ArmorMinDamage /
+                        ArmorMaxDamage / DamageFactor
+      - also          : DefaultFreelook, Regeneration, FlareType, TargetDrone,
+                        UAV / SmallUAV / IsUAV, Gravity (aircraft, VTOL, car),
+                        Float, MaxFuel / FuelConsumption, supply ranges,
+                        EnableEjectionSeat, MobDropOption, HUD, Sound and more -
+                        see convert_one(). Directives with no equivalent in this
+                        project (UNCONVERTED_DIRECTIVES) are listed per vehicle in
+                        convert_report.txt rather than dropped silently
+      - weapons       : from AddWeapon (seat, position, weapon name). The weapon's
+                        own values are NOT baked in: weapons/<name>.txt is copied
+                        into the output pack and read by the mod at runtime
+                        (copy_weapon_assets()), all of its settings included
       - spawn_item    : every vehicle defaults to spawn_item.tier = 1 (see the tiered
                         spawner item system - item.TieredVehicleSpawnerItem - which is
                         how players actually obtain converted vehicles); bump it by
@@ -101,17 +116,15 @@ WHAT THIS DOES AND DOES NOT CONVERT
     (player-view-tracking parts - see build_camera_parts()) ARE now converted,
     both used to render as static geometry only.
 
-    Skipped entirely (per the user's go-ahead to ignore anything not load-bearing
-    for actual gameplay behaviour in this project): armor/damage model, fuel, HUD,
-    racks, UAV/drone behaviour, wing/pylon folding, search lights, smoke/flares,
-    multi-texture variants, and any vehicle whose main model is a .mqo file
-    (Metasequoia format - this project's OBJ-only loader can't read it; re-export
-    the model as OBJ first, e.g. via Blender, and re-run). Also, this converter only
-    ever reads the vehicle's single main <name>.obj - MC Heli's separate per-part
-    files ("<vehicle>_hatch0.obj", "<vehicle>_rotor0.obj", etc.) are never merged
-    in; if you want any of that geometry to show up at all (even statically), you
-    need to combine it into the main .obj yourself (e.g. in Blender) before
-    converting, naming moving parts "rotor0"/"rotation0"/etc. as covered above.
+    Skipped entirely (see UNCONVERTED_DIRECTIVES for the full list, reported
+    per vehicle): racks, gunner mode, repelling hooks, multi-texture variants,
+    camera zoom / night vision / third-person distance, stealth, and the like.
+    (An earlier version of this note also listed armor, fuel, HUD, UAVs, flares
+    and search lights here, and said .mqo models and separate per-part files
+    weren't handled - all of those are now: a .mqo main model is converted to OBJ
+    (mqo_to_obj, resolve_or_convert_model()), and "<vehicle>_<part>.obj" files are
+    merged into the main model as their own groups (find_part_files(),
+    merge_obj_files()).)
 
     Every skip/limitation is written to convert_report.txt in the output folder.
 """
@@ -152,6 +165,27 @@ DEFAULT_HUD_BY_ENTITY_TYPE = {
 }
 
 DEFAULT_PROJECTILE_ITEM = "minecraft:iron_nugget"
+
+# MC Heli directives (lower case, as parse_mcheli_file() keys them -> their own spelling for the report) that
+# this project has no equivalent of: listed in each vehicle's convert_report.txt entry when its file sets one,
+# so nothing is dropped silently. See README's "MCヘリ変換ツール" section for why some are left out on purpose.
+UNCONVERTED_DIRECTIVES = {
+    "invulnerable": "Invulnerable", "creativeonly": "CreativeOnly", "canride": "CanRide",
+    "thirdpersondist": "ThirdPersonDist", "camerazoom": "CameraZoom", "enablenightvision": "EnableNightVision",
+    "enableentityradar": "EnableEntityRadar", "stealth": "Stealth", "gravityinwater": "GravityInWater",
+    "motionfactor": "MotionFactor", "canmoveonground": "CanMoveOnGround", "canrotonground": "CanRotOnGround",
+    "enableback": "EnableBack", "weightedcenterz": "WeightedCenterZ", "entitypitch": "EntityPitch",
+    "entityroll": "EntityRoll", "floatoffset": "FloatOffset", "autopilotrot": "AutoPilotRot",
+    "addrepellinghook": "AddRepellingHook", "addrack": "AddRack", "riderack": "RideRack",
+    "exclusionseat": "ExclusionSeat", "addfixrotseat": "AddFixRotSeat", "enablegunnermode": "EnableGunnerMode",
+    "concurrentgunnermode": "ConcurrentGunnerMode", "addparticlesplash": "AddParticleSplash",
+    "enableseasurfaceparticle": "EnableSeaSurfaceParticle", "particlesscale": "ParticlesScale",
+    "ongroundpitchfactor": "OnGroundPitchFactor", "ongroundrollfactor": "OnGroundRollFactor",
+    "setwheelpos": "SetWheelPos", "addtexture": "AddTexture", "smoothshading": "SmoothShading",
+    "addpartnozzle": "AddPartNozzle", "enablefoldblade": "EnableFoldBlade", "defaultvtol": "DefaultVtol",
+    "vtolpitch": "VtolPitch", "vtolyaw": "VtolYaw", "throttleupdownonentity": "ThrottleUpDownOnEntity",
+    "turretposition": "TurretPosition", "trackrollerrot": "TrackRollerRot", "addrecipe": "AddRecipe", "addshapelessrecipe": "AddShapelessRecipe", "itemid": "ItemID",
+}
 
 # Reported by hand (comparing against MC Heli's own actual seat height).
 SEAT_Y_CORRECTION = -0.5
@@ -295,6 +329,65 @@ def compute_bounding_size(entries: dict) -> tuple[float, float]:
     width = round(max_half_width * 2, 2) or 1.0
     height = round(max_top, 2) or 1.0
     return width, height
+
+
+def build_damage_zones(entries: dict, armor_damage_factor: float, armor_min_damage: float,
+                       warnings: list, y_offset: float = 0.0) -> list:
+    """BoundingBox -> damage_zones (see asset.DamageZone / Readme_Vehicle.md's
+    own damage_zones doc).
+
+    Readme_Aircraft.txt: "BoundingBox = 中心X, 中心Y, 中心Z, 判定の幅, 判定の高さ,
+    ダメージ倍率" - a box centred on (X, Y, Z), as wide as 判定の幅 along both X
+    and Z and as tall as 判定の高さ, where a hit's damage is multiplied by
+    ダメージ倍率 (1.0 when omitted). In MC Heli that multiplier comes ON TOP of
+    the vehicle's own ArmorDamageFactor (which still applies, with
+    ArmorMinDamage/ArmorMaxDamage, to every hit); a damage_zones entry instead
+    REPLACES the vehicle's armor_damage_factor/armor_min_damage for a hit
+    inside it (armor_max_damage still applies) - so each zone carries the
+    product of the two factors and the vehicle's own ArmorMinDamage, giving
+    the same result for a hit there as MC Heli would.
+
+    Only boxes whose own multiplier isn't 1.0 become zones: a 1.0 box would
+    just repeat the vehicle's own settings. Their order is kept (where zones
+    overlap, the first listed is used).
+
+    The boxes were MC Heli's hit detection itself (only its own bullets and
+    missiles hit them); this project's hit detection uses the model's mesh,
+    so here they only set the damage multiplier where a hit lands.
+
+    y_offset: the same shift merge_obj_files() applies to the mesh (see its
+    own doc), so the zones stay where the model is.
+    """
+    zones = []
+    for tokens in entries.get("boundingbox", []):
+        if len(tokens) < 5:
+            warnings.append(f"BoundingBox with fewer than 5 values ({', '.join(tokens)}) skipped")
+            continue
+        factor = to_float(tokens[5], 1.0) if len(tokens) >= 6 and tokens[5] != "" else 1.0
+        if abs(factor - 1.0) < 1e-6:
+            continue
+        width = abs(to_float(tokens[3], 1.0))
+        height = abs(to_float(tokens[4], 1.0))
+        zones.append({
+            "center": [to_float(tokens[0]), round(to_float(tokens[1]) + y_offset, 4), to_float(tokens[2])],
+            "size": [width, height, width],
+            "damage_factor": round(factor * armor_damage_factor, 6),
+            "min_damage": armor_min_damage,
+        })
+    return zones
+
+
+def build_dismount_position(entries: dict, y_offset: float = 0.0):
+    """UnmountPosition -> every seat's dismount_x/y/z (Readme_Aircraft.txt:
+    "機体から降りた時の座標" - one position for the whole vehicle, so every seat
+    gets it). Same coordinates as AddSeat (see build_seats()), with the mesh's
+    own y_offset; without SEAT_Y_CORRECTION, which is about where a SEATED
+    player is drawn, not where one stands. None when the file doesn't set it."""
+    tokens = first(entries, "unmountposition", None)
+    if tokens is None or len(tokens) < 3:
+        return None
+    return {"dismount_x": to_float(tokens[0]), "dismount_y": round(to_float(tokens[1]) + y_offset, 4),
+            "dismount_z": to_float(tokens[2])}
 
 
 def build_spinning_parts(entries: dict, warnings: list, available_part_names: set, y_offset: float = 0.0) -> list:
@@ -2292,6 +2385,11 @@ def convert_one(txt_path: Path, category: str, addon_root: Path, out_root: Path,
         warnings.append(f"estimated size ({width}x{height}) is unusually large - BoundingBox-derived size is "
                          f"only approximate, review/scale it down manually if this vehicle looks oversized")
     seats = build_seats(entries, ground_y_offset)
+    dismount = build_dismount_position(entries, ground_y_offset)
+    if dismount is not None:
+        for seat in seats:
+            seat.update(dismount)
+    damage_zones = build_damage_zones(entries, armor_damage_factor, armor_min_damage, warnings, ground_y_offset)
     weapons, weapon_name_to_seat = build_weapons(entries, addon_root, len(seats), namespace, ground_y_offset,
                                                   is_ground_weapon_category=(category == "vehicles"))
     weapon_parts, ammo_parts = build_weapon_parts(entries, weapon_name_to_seat, warnings, available_part_names,
@@ -2483,6 +2581,8 @@ def convert_one(txt_path: Path, category: str, addon_root: Path, out_root: Path,
     # unrelated design (see that request's own doc elsewhere). false (the
     # default, key absent) is an ordinary, crewed vehicle.
     is_uav = to_bool(first(entries, "isuav", ["false"])[0])
+    # MC Heli's own UAV/SmallUAV ("無人機になり、パイロット席に乗れなくなる。UAVステーション以外からの生成や操作ができなくなる") are that same thing: flown only from this project's station. (SmallUAV's "携帯UAV制御端末から制御できる" difference has no counterpart here - both convert the same.)
+    is_uav = is_uav or to_bool(first(entries, "uav", ["false"])[0]) or to_bool(first(entries, "smalluav", ["false"])[0])
 
     # VtolHoverSpeedFraction: how fast VTOL mode's
     # own WASD-driven horizontal movement is, as a fraction of this
@@ -2577,6 +2677,29 @@ def convert_one(txt_path: Path, category: str, addon_root: Path, out_root: Path,
         definition["hud"] = hud
     if engine_sound:
         definition["engine_sound"] = engine_sound
+    if damage_zones:
+        definition["damage_zones"] = damage_zones
+
+    # MC Heli directives this project has since gained an equivalent of - each only emitted when the source file sets it, so a vehicle that doesn't keeps exactly its previous output.
+    # DefaultFreelook ("機体の乗った直後からフリールックにする") -> default_freelook (README: note that this project's default_freelook inverts the free-look key while set).
+    if to_bool(first(entries, "defaultfreelook", ["false"])[0]):
+        definition["default_freelook"] = True
+    # Regeneration ("2番席以降のモブが自動回復する") -> regeneration.
+    if to_bool(first(entries, "regeneration", ["false"])[0]):
+        definition["regeneration"] = True
+    # FlareType (0 none, 1 flares, 2 for large aircraft, 3 sideways, 4 forward, ...) -> flare_type, the same numbers.
+    flare_type_tokens = first(entries, "flaretype", None)
+    if flare_type_tokens is not None:
+        flare_type = int(to_float(flare_type_tokens[0], 0.0))
+        if flare_type > 0:
+            definition["flare_type"] = flare_type
+    # TargetDrone ("無人標的機になり、パイロット席に乗れなくなる") -> is_target_drone.
+    if to_bool(first(entries, "targetdrone", ["false"])[0]):
+        definition["is_target_drone"] = True
+    # Gravity ("機体にかかる重力") -> gravity, for the types whose own movement reads it (aircraft and VTOL in flight, a car held under water - see VehicleDefinition.gravity()'s uses). A helicopter's movement doesn't read it; a ship's or submarine's Gravity is about how MC Heli kept it in the water (it is what detect_entity_type() tells them apart by), which this project's own buoyancy replaces - so it isn't carried over for those.
+    gravity_tokens = first(entries, "gravity", None)
+    if gravity_tokens is not None and entity_type in ("tudursvehiclemod:aircraft", "tudursvehiclemod:vtol", "tudursvehiclemod:car"):
+        definition["gravity"] = to_float(gravity_tokens[0], -0.04)
 
     # Supports MC Heli's own supply-range settings: FuelSupplyRange/AmmoSupplyRange convert directly, since this project's own equivalents share their exact semantics (a radius, in blocks, within which OTHER vehicles are topped up at no cost to the supplier - see VehicleDefinition's own fuelSupplyRange doc). Only emitted when the source file actually sets them, so an ordinary vehicle's own converted json is completely unchanged by this.
     #
@@ -2646,6 +2769,9 @@ def convert_one(txt_path: Path, category: str, addon_root: Path, out_root: Path,
             # The pack-side lang file had no effect ("パック側のlangファイルが機能しないようです。英語表記のままになっています"): the actual registered vehicleId's own PATH includes type_folder as a leading path segment (see entity.VehicleDefinitionReloadListener's own "vehiclesDir.relativize(jsonFile)" - the relative path from vehicles/ to the json file, which is "<type_folder>/<name>", not just "<name>", since the json itself is written to vehicles/<type_folder>/<name>.json). The key generated here previously omitted type_folder entirely and therefore never matched what client.VehicleDisplayNames actually builds and looks up - it silently fell through to the untranslated fallback every time, which is exactly the symptom reported.
             lang_entries.setdefault(locale, {})[f"vehicle.{namespace}.{type_folder}/{name}"] = name_value
 
+    unconverted = sorted(k for k in UNCONVERTED_DIRECTIVES if k in entries)
+    if unconverted:
+        warnings.append("not converted (no equivalent in this project): " + ", ".join(UNCONVERTED_DIRECTIVES[k] for k in unconverted))
     status = "OK" if not warnings else "OK (with warnings)"
     report.append(f"[{status}] {category}/{txt_path.name} -> {namespace}:{type_folder}/{name}"
                   + ("".join(f"\n           - {w}" for w in warnings)))

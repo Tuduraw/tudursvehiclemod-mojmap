@@ -115,6 +115,15 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 	/** Current internal fuel, out of getMaxFuel(). */
 	private static final EntityDataAccessor<Float> FUEL =
 			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.FLOAT);
+	/** Status effects (entity.status.VehicleStatusEffects), as the client needs them: severities and manual-repair flags packed (VehicleStatusEffects.severityFromBits()), the top speed multiplier they cause, those in the timed manual repair under way (a bit per StatusEffectType ordinal, 0: none) and how far that repair is (0-1). */
+	private static final EntityDataAccessor<Integer> STATUS_BITS =
+			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.INT);
+	private static final EntityDataAccessor<Float> STATUS_SPEED =
+			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.FLOAT);
+	private static final EntityDataAccessor<Integer> STATUS_REPAIR =
+			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.INT);
+	private static final EntityDataAccessor<Float> STATUS_REPAIR_PROGRESS =
+			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.FLOAT);
 	/** Selected weapon index, synced so AddPartWeaponBay's weapon_bay trigger opens for every nearby player, not just the selector. -1 = none selected. */
 	private static final EntityDataAccessor<Integer> SELECTED_WEAPON_INDEX =
 			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.INT);
@@ -1022,6 +1031,10 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		builder.define(SINK_TARGET_ROLL, 0f);
 		builder.define(SINK_TICKS, 0);
 		builder.define(FUEL, -1.0f);
+		builder.define(STATUS_BITS, 0);
+		builder.define(STATUS_SPEED, 1.0f);
+		builder.define(STATUS_REPAIR, 0);
+		builder.define(STATUS_REPAIR_PROGRESS, 0f);
 		builder.define(SELECTED_WEAPON_INDEX, -1);
 		builder.define(CARRIER_LOCK_MODE_ACTIVE, false);
 		builder.define(HIGHLIGHT_ACTIVE, false);
@@ -1310,6 +1323,106 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 
 	/** Server-only destroyed-ticks counter for tick()'s own despawn timer - not saved to NBT (a fresh timer after a restart is fine). */
 	private int ticksSinceDestroyed;
+
+	/** This vehicle's status effects (fire, flooding, engine failure, fuel leak - entity.status.VehicleStatusEffects). Their state lives on the server; the client reads the synced copy (tudursvehiclemod$getStatusBits() and the rest). */
+	private com.example.tudursvehiclemod.entity.status.VehicleStatusEffects statusEffects;
+
+	public com.example.tudursvehiclemod.entity.status.VehicleStatusEffects tudursvehiclemod$getStatusEffects() {
+		if (this.statusEffects == null) {
+			this.statusEffects = new com.example.tudursvehiclemod.entity.status.VehicleStatusEffects(this);
+		}
+		return this.statusEffects;
+	}
+
+	/** VehicleStatusEffects' synced copy (see STATUS_BITS). */
+	public void tudursvehiclemod$setStatusSync(int bits, float speedMultiplier, int repairingBits, float repairProgress) {
+		this.entityData.set(STATUS_BITS, bits);
+		this.entityData.set(STATUS_SPEED, speedMultiplier);
+		this.entityData.set(STATUS_REPAIR, repairingBits);
+		this.entityData.set(STATUS_REPAIR_PROGRESS, repairProgress);
+	}
+
+	/** Severities and manual-repair flags (VehicleStatusEffects.severityFromBits() / needsManualRepairFromBits()). Either side. */
+	public int tudursvehiclemod$getStatusBits() {
+		return this.entityData.get(STATUS_BITS);
+	}
+
+	/** The severity (0 none, 1-3) of a status effect. Either side. */
+	public int tudursvehiclemod$getStatusSeverity(com.example.tudursvehiclemod.entity.status.StatusEffectType type) {
+		return com.example.tudursvehiclemod.entity.status.VehicleStatusEffects.severityFromBits(this.entityData.get(STATUS_BITS), type);
+	}
+
+	/** Top speed multiplier from status effects (1: none). Either side - entity.VehicleSpeedScaling.multiplier() applies it. */
+	public float tudursvehiclemod$getStatusSpeedMultiplier() {
+		float multiplier = this.entityData.get(STATUS_SPEED);
+		return Float.isFinite(multiplier) && multiplier > 0f ? Math.min(1f, multiplier) : 1f;
+	}
+
+	/** The status effects in the timed manual repair under way, a bit per StatusEffectType ordinal (0: none - VehicleStatusEffects.isRepairingFromBits()). Either side. */
+	public int tudursvehiclemod$getStatusRepairingBits() {
+		return this.entityData.get(STATUS_REPAIR);
+	}
+
+	/** How far the timed manual repair under way is (0-1, to its longest one). Either side. */
+	public float tudursvehiclemod$getStatusRepairProgress() {
+		return this.entityData.get(STATUS_REPAIR_PROGRESS);
+	}
+
+	/** Health lost to a status effect (fire, flooding): no armor or multiplier on it, and it can destroy the vehicle. Server side. */
+	public void tudursvehiclemod$applyStatusDamage(ServerLevel world, float amount) {
+		if (amount <= 0f || this.isRemoved() || this.tudursvehiclemod$isDestroyed()) {
+			return;
+		}
+		float newHealth = this.getHealth() - amount;
+		this.entityData.set(HEALTH, Math.max(0f, newHealth));
+		if (newHealth <= 0f) {
+			this.tudursvehiclemod$onDestroyed(world);
+		}
+	}
+
+	/** Client side: what the vehicle's status effects look like - flames and smoke for a fire (more, the more severe), smoke from a failing engine, bubbles from flooding, dripping fuel from a leak. At random points of its box, a few a tick. */
+	private void tudursvehiclemod$spawnStatusParticles() {
+		net.minecraft.world.phys.AABB box = this.getBoundingBox();
+		net.minecraft.util.RandomSource random = this.getRandom();
+		int fire = this.tudursvehiclemod$getStatusSeverity(com.example.tudursvehiclemod.entity.status.StatusEffectType.FIRE);
+		for (int i = 0; i < fire; i++) {
+			double x = Mth.lerp(random.nextDouble(), box.minX, box.maxX);
+			double y = Mth.lerp(random.nextDouble() * 0.6 + 0.3, box.minY, box.maxY);
+			double z = Mth.lerp(random.nextDouble(), box.minZ, box.maxZ);
+			this.level().addParticle(net.minecraft.core.particles.ParticleTypes.FLAME, x, y, z, 0, 0.03, 0);
+			if (random.nextInt(3) < fire) {
+				this.level().addParticle(net.minecraft.core.particles.ParticleTypes.LARGE_SMOKE, x, y + 0.3, z, 0, 0.06, 0);
+			}
+		}
+		int engine = this.tudursvehiclemod$getStatusSeverity(com.example.tudursvehiclemod.entity.status.StatusEffectType.ENGINE_FAILURE);
+		if (engine > 0 && random.nextInt(4) < engine) {
+			double x = Mth.lerp(random.nextDouble(), box.minX, box.maxX);
+			double z = Mth.lerp(random.nextDouble(), box.minZ, box.maxZ);
+			this.level().addParticle(engine >= 3 ? net.minecraft.core.particles.ParticleTypes.LARGE_SMOKE : net.minecraft.core.particles.ParticleTypes.SMOKE,
+					x, box.maxY - 0.2, z, 0, 0.05, 0);
+		}
+		int flooding = this.tudursvehiclemod$getStatusSeverity(com.example.tudursvehiclemod.entity.status.StatusEffectType.FLOODING);
+		if (flooding > 0 && random.nextInt(3) < flooding) {
+			double x = Mth.lerp(random.nextDouble(), box.minX, box.maxX);
+			double z = Mth.lerp(random.nextDouble(), box.minZ, box.maxZ);
+			this.level().addParticle(net.minecraft.core.particles.ParticleTypes.BUBBLE_POP, x, box.minY + 0.5, z, 0, 0.02, 0);
+			this.level().addParticle(net.minecraft.core.particles.ParticleTypes.SPLASH, x, box.minY + 0.6, z, 0, 0.05, 0);
+		}
+		int leak = this.tudursvehiclemod$getStatusSeverity(com.example.tudursvehiclemod.entity.status.StatusEffectType.FUEL_LEAK);
+		if (leak > 0 && random.nextInt(4) < leak) {
+			double x = Mth.lerp(random.nextDouble(), box.minX, box.maxX);
+			double z = Mth.lerp(random.nextDouble(), box.minZ, box.maxZ);
+			this.level().addParticle(net.minecraft.core.particles.ParticleTypes.FALLING_HONEY, x, box.minY + 0.2, z, 0, 0, 0);
+		}
+	}
+
+	/** Fuel lost to a leak (down to 0). */
+	public void tudursvehiclemod$drainFuel(float amount) {
+		if (amount <= 0f) {
+			return;
+		}
+		this.entityData.set(FUEL, Math.max(0f, this.getFuel() - amount));
+	}
 
 	/** Current internal fuel, out of getMaxFuel(). */
 	public float getFuel() {
@@ -2159,6 +2272,9 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 	@Override
 	public void tick() {
 		super.tick();
+		if (this.level().isClientSide() && this.entityData.get(STATUS_BITS) != 0) {
+			this.tudursvehiclemod$spawnStatusParticles();
+		}
 
 		if (!this.level().isClientSide() && this.tickCount <= 5) {
 			// Per a recurrence report (a single sync at age<=1 apparently wasn't sufficient - likely too early, syncing stale/still-empty ammo data before whatever actually establishes the Carrier weapon's own real initial magazine value had a chance to run): repeats this sync over this vehicle's own first several ticks instead of just once, robust regardless of exactly when that real initialization happens to occur relative to first tick.
@@ -2173,6 +2289,9 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 			this.tudursvehiclemod$updateSupplyToNearbyVehicles();
 			this.tudursvehiclemod$updatePassengerRegeneration();
 			this.tudursvehiclemod$updateMobDropSequence();
+			if (this.level() instanceof ServerLevel statusLevel) {
+				this.tudursvehiclemod$getStatusEffects().tickServer(statusLevel);
+			}
 			// Keeps SEARCH_LIGHT_LAST_YAW/PITCH current every tick an occupant is actually present, so tudursvehiclemod$getSearchLightWorldAim()'s own no-occupant fallback has a real last-aimed direction to return instead of collapsing to level/forward. Gated on searchLightParts().isEmpty() so a vehicle with no search lights at all pays nothing for this; NOT further gated on isSearchLightOn(), because the light can be switched on again after remounting and should resume from wherever it was actually last aimed, not from whatever it happened to read while off.
 			if (!this.getDefinition().searchLightParts().isEmpty()) {
 				Entity searchLightOccupant = this.tudursvehiclemod$resolveWeaponTrackingOccupant(0, true);
@@ -4829,10 +4948,15 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		}
 		// ArmorMaxDamage - caps the reduced damage, rounding it DOWN to this value rather than letting a single huge hit apply in full - per MC Heli's own documented..
 		reduced = Math.min(reduced, def.armorMaxDamage());
+		// Status effects: a severe one makes every hit do more (damageTakenMultiplier), and a weapon's hit or an explosion may cause new ones.
+		com.example.tudursvehiclemod.entity.status.VehicleStatusEffects status = this.tudursvehiclemod$getStatusEffects();
+		reduced *= status.damageMultiplier();
 		float newHealth = this.getHealth() - reduced;
 		this.entityData.set(HEALTH, Math.max(0f, newHealth));
 		if (newHealth <= 0f) {
 			this.tudursvehiclemod$onDestroyed(world);
+		} else if (com.example.tudursvehiclemod.entity.status.VehicleStatusEffects.isHit(source, this.pendingImpactPoint != null)) {
+			status.onHit(world, reduced);
 		}
 		return true;
 	}
@@ -4860,6 +4984,8 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 
 	/** Explodes once when this vehicle's health reaches 0, and marks it destroyed. Passengers stay aboard (see below). */
 	private void tudursvehiclemod$onDestroyed(ServerLevel world) {
+		// A wreck has no status effects left to show or repair.
+		this.tudursvehiclemod$getStatusEffects().clearAll();
 		float explosionPower = Mth.clamp(
 				(this.getDefinition().width() + this.getDefinition().height()) * 0.5f, 1.0f, 4.0f);
 		// Per PENDING_EXPLOSIONS' own doc: deferred to next tick rather than created immediately, to break a recursive chain-reaction stack overflow through several clustered vehicles.
@@ -10323,6 +10449,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		// See writeCustomData()'s own identical note for the full reasoning.
 		this.entityData.set(THROTTLE, view.getFloatOr("Throttle", 0f));
 		this.cruiseSpeed = view.getFloatOr("CruiseSpeed", 0f);
+		this.tudursvehiclemod$getStatusEffects().load(view.getStringOr("StatusEffects", ""));
 		// Once drawn, a wreck's own sinking attitude is saved with it. Deliberately saved only from the moment it is DRAWN, not from spawn - a healthy vehicle has no sinking data to carry, which was the whole point of moving the draw to the moment of destruction in the first place. A vehicle that never sank writes nothing and reads back the 0 default.
 		this.entityData.set(SINK_PATTERN, view.getIntOr("SinkPattern", 0));
 		this.entityData.set(SINK_TICKS, view.getIntOr("SinkTicks", 0));
@@ -10379,6 +10506,11 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		// A reload silently resets a moving vehicle back to a dead stop server-side (THROTTLE/cruiseSpeed both defaulting to 0), even though its own last-saved velocity/position looked like it should still be under way.
 		view.putFloat("Throttle", this.entityData.get(THROTTLE));
 		view.putFloat("CruiseSpeed", this.cruiseSpeed);
+		// Status effects (VehicleStatusEffects.save()) - only when it has any.
+		String statusEffectsSaved = this.tudursvehiclemod$getStatusEffects().save();
+		if (!statusEffectsSaved.isEmpty()) {
+			view.putString("StatusEffects", statusEffectsSaved);
+		}
 		// Only written once a wreck actually has a sinking attitude - see readCustomData()'s own note for why a healthy vehicle deliberately stores nothing.
 		if (this.entityData.get(SINK_PATTERN) != 0) {
 			view.putInt("SinkPattern", this.entityData.get(SINK_PATTERN));

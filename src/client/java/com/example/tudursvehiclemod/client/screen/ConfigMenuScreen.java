@@ -250,6 +250,16 @@ public class ConfigMenuScreen extends Screen {
 				() -> config.showHudInThirdPerson = !config.showHudInThirdPerson));
 
 		entries.add(new ConfigEntry(
+				tudursvehiclemod$toggleLabel("gui.tudursvehiclemod.config.status_effect_chat", config.statusEffectChatNotification),
+				"gui.tudursvehiclemod.config.status_effect_chat.tooltip",
+				() -> config.statusEffectChatNotification = !config.statusEffectChatNotification));
+
+		entries.add(new ConfigEntry(
+				tudursvehiclemod$toggleLabel("gui.tudursvehiclemod.config.status_effect_hud", config.showStatusEffectHud),
+				"gui.tudursvehiclemod.config.status_effect_hud.tooltip",
+				() -> config.showStatusEffectHud = !config.showStatusEffectHud));
+
+		entries.add(new ConfigEntry(
 				Component.translatable("gui.tudursvehiclemod.config.camera_distance", (int) config.maxAircraftCameraDistance),
 				"gui.tudursvehiclemod.config.camera_distance.tooltip",
 				() -> config.maxAircraftCameraDistance = config.maxAircraftCameraDistance >= 160f

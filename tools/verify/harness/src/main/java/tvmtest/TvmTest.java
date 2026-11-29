@@ -169,6 +169,17 @@ public class TvmTest implements ModInitializer {
 								.executes(ctx -> { SeatTest.start(this, ctx.getSource().getWorld(), StringArgumentType.getString(ctx, "player"), StringArgumentType.getString(ctx, "vehicle"),
 										com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "seat"), com.mojang.brigadier.arguments.FloatArgumentType.getFloat(ctx, "pitch"),
 										com.mojang.brigadier.arguments.FloatArgumentType.getFloat(ctx, "roll"), com.mojang.brigadier.arguments.FloatArgumentType.getFloat(ctx, "spin")); return 1; }))))))))
+						.then(CommandManager.literal("statusinflict").then(CommandManager.argument("player", StringArgumentType.word()).then(CommandManager.argument("type", StringArgumentType.word())
+								.then(CommandManager.argument("severity", com.mojang.brigadier.arguments.IntegerArgumentType.integer(0, 3))
+								.executes(ctx -> { StatusTest.inflictOn(ctx.getSource().getWorld(), StringArgumentType.getString(ctx, "player"), StringArgumentType.getString(ctx, "type"),
+										com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "severity")); return 1; })))))
+						.then(CommandManager.literal("status").then(CommandManager.argument("vehicle", StringArgumentType.string())
+								.executes(ctx -> { StatusTest.run(this, ctx.getSource().getWorld(), StringArgumentType.getString(ctx, "vehicle")); return 1; })))
+						.then(CommandManager.literal("zoneat").then(CommandManager.argument("vehicle", StringArgumentType.string())
+								.then(CommandManager.argument("x", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg()).then(CommandManager.argument("y", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg()).then(CommandManager.argument("z", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+								.then(CommandManager.argument("damage", com.mojang.brigadier.arguments.FloatArgumentType.floatArg())
+								.executes(ctx -> { ZoneTest.at(this, ctx.getSource().getWorld(), StringArgumentType.getString(ctx, "vehicle"), com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(ctx, "x"), com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(ctx, "y"), com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(ctx, "z"),
+										com.mojang.brigadier.arguments.FloatArgumentType.getFloat(ctx, "damage")); return 1; })))))))
 						.then(CommandManager.literal("zonepart").then(CommandManager.argument("vehicle", StringArgumentType.string())
 								.executes(ctx -> { ZoneTest.partRun(this, ctx.getSource().getWorld(), StringArgumentType.getString(ctx, "vehicle")); return 1; })))
 						.then(CommandManager.literal("zoneshow").then(CommandManager.argument("vehicle", StringArgumentType.string())

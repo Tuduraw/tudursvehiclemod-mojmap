@@ -58,6 +58,8 @@ public class ModNetworking {
 		PayloadTypeRegistry.playC2S().register(HatchTogglePayload.ID, HatchTogglePayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(GearTogglePayload.ID, GearTogglePayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(StandbyTogglePayload.ID, StandbyTogglePayload.CODEC);
+		PayloadTypeRegistry.playC2S().register(StatusRepairPayload.ID, StatusRepairPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(StatusEffectEventPayload.ID, StatusEffectEventPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(
 				com.example.tudursvehiclemod.network.DroneCenterConfigUpdatePayload.ID,
 				com.example.tudursvehiclemod.network.DroneCenterConfigUpdatePayload.CODEC);
@@ -197,6 +199,12 @@ public class ModNetworking {
 		tudursvehiclemod$onEffectiveVehicle(WingFoldTogglePayload.ID, AbstractVehicleEntity::tryToggleWingFold);
 
 		tudursvehiclemod$onEffectiveVehicle(GearTogglePayload.ID, AbstractVehicleEntity::toggleLandingGear);
+		// The status effect repair key: only from a player riding the vehicle (the repair needs them aboard, and their repair items).
+		ServerPlayNetworking.registerGlobalReceiver(StatusRepairPayload.ID, (payload, context) -> context.server().execute(() -> {
+			if (context.player().getVehicle() instanceof AbstractVehicleEntity vehicle) {
+				vehicle.tudursvehiclemod$getStatusEffects().requestManualRepair(context.player());
+			}
+		}));
 		tudursvehiclemod$onEffectiveVehicle(StandbyTogglePayload.ID, vehicle -> {
 			if (vehicle instanceof com.example.tudursvehiclemod.entity.AircraftEntity aircraft) {
 				aircraft.tudursvehiclemod$toggleStandby();

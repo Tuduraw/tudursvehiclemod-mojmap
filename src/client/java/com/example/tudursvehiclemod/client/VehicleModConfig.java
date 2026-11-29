@@ -35,6 +35,12 @@ public final class VehicleModConfig {
 	/** Whether VehicleHud still draws in third-person view (default true, matching pre-existing behavior); first person is unaffected either way. */
 	public boolean showHudInThirdPerson = true;
 
+	/** Status effects (fire, flooding, engine failure, fuel leak) caused, worsened or repaired on the vehicle you're in are told in chat (default true). The answers to the repair key are always shown above the hotbar. */
+	public boolean statusEffectChatNotification = true;
+
+	/** The vehicle's status effects are listed on the HUD, at the top left of the screen (default true) - unless its HUD script shows them itself (any status_ variable - client.hud.HudVariables). */
+	public boolean showStatusEffectHud = true;
+
 	/** Switches this mod's own vehicle rendering between two vertex-submission modes.
 	 *
 	 * FALSE (the default) is the ORIGINAL behaviour, from before any of the degenerate-quad work: the render pipeline inherits its own vertex format and QUADS draw mode from vanilla's own ENTITY_SNIPPET untouched, and every triangle is padded to four vertices by repeating its own third one. This wastes 25% of all vertex submissions, but it is the configuration that was known to work.

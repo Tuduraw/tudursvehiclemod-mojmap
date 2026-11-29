@@ -33,6 +33,7 @@ dedicated server can't be changed directly from this screen.
 4. Settings that don't appear on the settings screen
 5. Resetting force-loaded chunks (`/tvm unloadchunks`)
 6. Showing contacts (`/tvm debug contacts`)
+7. Status effects (`statusEffects`)
 
 ---
 
@@ -239,6 +240,22 @@ with one setting. Default is `beam`.
 - Range: 20 - 160 blocks (default: 80, in steps of 20)
 - How far the third-person camera can zoom out while flying.
 
+### Status effect chat notifications (`statusEffectChatNotification`) - immediate
+
+- Default: `true`
+- Whether a status effect (README "Status effects") appearing, getting
+  worse or going away on the vehicle you ride is told in chat. The repair
+  key's results (repair started, finished, stopped...) appear above the
+  hotbar regardless of this setting.
+
+### Status effect HUD (`showStatusEffectHud`) - immediate
+
+- Default: `true`
+- Whether the vehicle's status effects are listed at the top left of the
+  screen. When the HUD script shows them itself (using the `status_`
+  variables), the list isn't drawn regardless of this setting (the
+  script's own display comes first).
+
 ---
 
 ## 3. Server settings (`tudursvehiclemod-server.json`)
@@ -411,6 +428,15 @@ with no restart.
   them at a higher multiplier. A projectile breaking glass or going through
   blocks with `Piercing` isn't an explosion and isn't affected.
 
+### Status effect difficulty (`statusEffects.difficulty`) - immediate
+
+- Values on the screen: Casual / Easy / Normal / Hard / Realistic / Custom (default: Normal)
+- The preset for how often hits cause status effects and how they go
+  away. See "7. Status effects (`statusEffects`)".
+- In a world with its own settings (`/tvm statuseffects world
+  <difficulty>`), the screen says the world uses its own settings, and a
+  change here doesn't apply to that world.
+
 ---
 
 ## 4. Settings that don't appear on the settings screen
@@ -518,3 +544,77 @@ so it's covered here.
   have, and the memory they take.
 - **Note**: while it's on, every loaded vehicle's contacts are worked out
   several times a second. Turn it off when you're done.
+
+## 7. Status effects (`statusEffects`)
+
+The settings for status effects from hits (README "Status effects"). The server settings file's `statusEffects` holds the difficulty (`difficulty`) and Custom's values (`custom`).
+
+```json
+"statusEffects": {
+  "difficulty": "normal",
+  "custom": {
+    "chances": {
+      "fire": [0.05, 0.02, 0.008],
+      "flooding": [0.06, 0.025, 0.01],
+      "engine_failure": [0.04, 0.015, 0.006],
+      "fuel_leak": [0.05, 0.02, 0.008]
+    },
+    "fullChanceDamageFraction": 0.1,
+    "autoRepairSeconds": [10, 20, -1],
+    "manualRepairSeconds": [0, 0, 0],
+    "damageTakenMultiplier": [1.0, 1.1, 1.25],
+    "fireDamagePerSecond": [0.003, 0.008, 0.015],
+    "floodingSpeedMultiplier": [0.85, 0.6, 0.35],
+    "floodingDamagePerSecond": [0.0, 0.002, 0.006],
+    "engineSpeedMultiplier": [0.75, 0.45, 0.0],
+    "fuelLeakPerSecond": [0.004, 0.012, 0.03],
+    "repairItem": "minecraft:iron_ingot",
+    "repairItemCounts": [1, 2, 3]
+  }
+}
+```
+
+### Difficulty (`difficulty`)
+
+One of `casual` / `easy` / `normal` / `hard` / `realistic` / `custom` (case doesn't matter; anything else reads as normal). Anything but `custom` ignores the `custom` values and uses those in the table below.
+
+| Difficulty | Meaning |
+|---|---|
+| `casual` | Every chance 0 (no status effects) |
+| `easy` | Serious and critical chances 0 (light ones only, at Normal's chance) |
+| `normal` | The defaults below |
+| `hard` | Normal's chances x1.25 for light, x2 for serious, x3 for critical, with `manualRepairSeconds` [3, 6, 10] |
+| `realistic` | Hard's chances and repair times, with every `autoRepairSeconds` -1 (nothing goes away on its own) |
+| `custom` | The values written in `custom`, as they are |
+
+### Custom's values (`custom`)
+
+Every array is `[light, serious, critical]`.
+
+| Item | Default (Normal) | Meaning |
+|---|---|---|
+| `chances` | See the example above | The chance (0-1) of each status effect from one hit, per severity, for `fire`, `flooding`, `engine_failure` and `fuel_leak`. One hit rolls each kind the vehicle can have, critical first, then serious, then light; the first that comes up happens (only when worse than what the vehicle has) |
+| `fullChanceDamageFraction` | 0.1 | A hit doing at least this fraction of max health rolls at the `chances` as written; a smaller one at a proportionally smaller chance (so a machine gun's small hits don't cause one every second) |
+| `autoRepairSeconds` | [10, 20, -1] | Seconds until it goes away on its own. -1: never (it needs a manual repair) |
+| `manualRepairSeconds` | [0, 0, 0] | Seconds a manual repair takes (by the severity being repaired). 0: at once. Repairs started together each finish after their own time. The vehicle must stay stopped during a critical one's repair (the others can be repaired on the move) |
+| `damageTakenMultiplier` | [1.0, 1.1, 1.25] | Multiplies the damage from hits, by the worst status effect the vehicle has |
+| `fireDamagePerSecond` | [0.003, 0.008, 0.015] | Fire: damage every second (a fraction of max health) |
+| `floodingSpeedMultiplier` | [0.85, 0.6, 0.35] | Flooding: top speed multiplier |
+| `floodingDamagePerSecond` | [0.0, 0.002, 0.006] | Flooding: damage every second (a fraction of max health) |
+| `engineSpeedMultiplier` | [0.75, 0.45, 0.0] | Engine failure: top speed multiplier (0: the engine stops; the lowest actually used is 0.05) |
+| `fuelLeakPerSecond` | [0.004, 0.012, 0.03] | Fuel leak: fuel lost every second (a fraction of max fuel) |
+| `repairItem` | `"minecraft:iron_ingot"` | The item manual repairs use up. Not used up in creative mode. An empty id (`""`): no item needed |
+| `repairItemCounts` | [1, 2, 3] | How many `repairItem` a manual repair of one status effect uses up, by its severity (0: none). Several together use up the sum; with too few, those with the most auto-repair time left are repaired first, as many as the items cover |
+
+- The flooding and engine failure speed multipliers multiply together, and on top of the vehicle speed multiplier.
+- An item that isn't written gets its default (Normal). When an array is too short, the missing severity reads as 0 for chances, damage, fuel leak and manual repair seconds, 1 for speed and damage-taken multipliers, -1 (never) for auto repair, and 1 for the repair item count.
+- A hand edit of the file takes effect on a server restart, like the other server settings. Changing the difficulty on the server settings screen takes effect at once.
+
+### A world's own settings
+
+`/tvm statuseffects world <difficulty>` writes a file in the same form (`difficulty` and `custom`) to `data/tudursvehiclemod_status_effects.json` in the world's folder. A world with this file uses it instead of the server setting `statusEffects`.
+
+- The first time, the server setting's `custom` values are copied in. When the file already exists, only `difficulty` changes.
+- A hand edit of the file takes effect with `/tvm statuseffects reload` (or a server restart).
+- `/tvm statuseffects world reset` deletes the file: the server setting applies again.
+- For the list of commands, see "Per-world settings (`/tvm statuseffects`)" in the README.

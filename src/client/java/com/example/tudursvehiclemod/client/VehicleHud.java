@@ -60,10 +60,15 @@ public class VehicleHud {
 			if (!tudursvehiclemod$scriptUsesMortarDistance(scriptName.get(), scripts, new java.util.HashSet<>())) {
 				tudursvehiclemod$renderDefaultMortarDistance(context, client, variables, stringVariables, screenWidth / 2, screenHeight / 2);
 			}
+			// Likewise the status effects, unless the script shows them itself.
+			if (!tudursvehiclemod$scriptUsesStatusEffects(scriptName.get(), scripts)) {
+				tudursvehiclemod$renderStatusEffects(context, client, vehicle);
+			}
 			return;
 		}
 
 		renderBuiltinFallback(context, client, vehicle);
+		tudursvehiclemod$renderStatusEffects(context, client, vehicle);
 		Map<String, Double> fallbackVariables = HudVariables.build(client, client.player, vehicle);
 		Map<String, String> fallbackStringVariables = HudVariables.buildStringVariables(client, client.player, vehicle);
 		int fallbackScreenWidth = client.getWindow().getGuiScaledWidth();
@@ -151,6 +156,77 @@ public class VehicleHud {
 			int standbyWidth = client.font.width(standby);
 			context.drawString(client.font, standby, screenWidth / 2 - standbyWidth / 2,
 					y + BAR_HEIGHT + 28, 0xFF55FFFF, true);
+		}
+	}
+
+	/** Whether the HUD script (or one it calls, recursively) uses a status_ variable - then it shows the status effects itself. */
+	private static boolean tudursvehiclemod$scriptUsesStatusEffects(String scriptName, Map<String, HudScript> scripts) {
+		return tudursvehiclemod$scriptUsesStatusEffects(scriptName, scripts, new java.util.HashSet<>());
+	}
+
+	private static boolean tudursvehiclemod$scriptUsesStatusEffects(String scriptName, Map<String, HudScript> scripts, java.util.Set<String> visited) {
+		String key = scriptName.toLowerCase(java.util.Locale.ROOT);
+		if (!visited.add(key)) {
+			return false;
+		}
+		HudScript script = scripts.get(key);
+		if (script == null) {
+			return false;
+		}
+		if (script.referencesStatusEffects()) {
+			return true;
+		}
+		java.util.ArrayDeque<com.example.tudursvehiclemod.client.hud.HudCommand> commands = new java.util.ArrayDeque<>(script.commands());
+		while (!commands.isEmpty()) {
+			com.example.tudursvehiclemod.client.hud.HudCommand command = commands.poll();
+			if (command instanceof com.example.tudursvehiclemod.client.hud.HudCommand.CallCommand call
+					&& tudursvehiclemod$scriptUsesStatusEffects(call.scriptName(), scripts, visited)) {
+				return true;
+			}
+			if (command instanceof com.example.tudursvehiclemod.client.hud.HudCommand.IfCommand ifCommand) {
+				commands.addAll(ifCommand.body());
+			}
+		}
+		return false;
+	}
+
+	/** The vehicle's status effects (entity.status), one line each at the top left of the screen: name and severity in its colour, "manual repair" when it won't repair itself, and a bar for a manual repair under way. Off with VehicleModConfig.showStatusEffectHud. */
+	private static void tudursvehiclemod$renderStatusEffects(GuiGraphics context, Minecraft client, AbstractVehicleEntity vehicle) {
+		if (!VehicleModClient.getConfig().showStatusEffectHud) {
+			return;
+		}
+		int bits = vehicle.tudursvehiclemod$getStatusBits();
+		if (bits == 0) {
+			return;
+		}
+		// The top left corner, under the built-in HUD's speed (4, 4): HUD scripts mostly draw around the centre, and the chat is at the bottom left.
+		int x = 4;
+		int y = 16;
+		int repairingBits = vehicle.tudursvehiclemod$getStatusRepairingBits();
+		for (com.example.tudursvehiclemod.entity.status.StatusEffectType type : com.example.tudursvehiclemod.entity.status.StatusEffectType.values()) {
+			int severity = com.example.tudursvehiclemod.entity.status.VehicleStatusEffects.severityFromBits(bits, type);
+			if (severity == 0) {
+				continue;
+			}
+			net.minecraft.network.chat.MutableComponent line = StatusEffectNotifications.describe(type, severity).copy()
+					.withStyle(StatusEffectNotifications.severityColour(severity));
+			if (com.example.tudursvehiclemod.entity.status.VehicleStatusEffects.isRepairingFromBits(repairingBits, type)) {
+				line.append(Component.literal(" ")).append(Component.translatable("hud.tudursvehiclemod.status_repairing").withStyle(net.minecraft.ChatFormatting.GREEN));
+			} else if (severity >= com.example.tudursvehiclemod.entity.status.VehicleStatusEffects.STOPPED_REPAIR_SEVERITY) {
+				// Repaired only with the vehicle stopped (and never by itself).
+				line.append(Component.literal(" ")).append(Component.translatable("hud.tudursvehiclemod.status_stop_repair").withStyle(net.minecraft.ChatFormatting.GRAY));
+			} else if (com.example.tudursvehiclemod.entity.status.VehicleStatusEffects.needsManualRepairFromBits(bits, type)) {
+				line.append(Component.literal(" ")).append(Component.translatable("hud.tudursvehiclemod.status_manual").withStyle(net.minecraft.ChatFormatting.GRAY));
+			}
+			context.drawString(client.font, line, x, y, 0xFFFFFFFF, true);
+			y += 10;
+		}
+		if (repairingBits != 0) {
+			// One bar for the timed repair under way, to its longest one (the others finish on the way, and leave the list).
+			float progress = Math.max(0f, Math.min(1f, vehicle.tudursvehiclemod$getStatusRepairProgress()));
+			int width = 60;
+			context.fill(x, y + 1, x + width, y + 4, 0x80000000);
+			context.fill(x, y + 1, x + Math.round(width * progress), y + 4, 0xFF55FF55);
 		}
 	}
 
