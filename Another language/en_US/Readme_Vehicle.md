@@ -149,10 +149,59 @@ Under each field's own heading, an actual example entry is given as
 ### `on_ground_pitch`
 - **Format**: float (default: `0.0`)
 - **Description**: The pitch angle (degrees) it eases toward while on
-  the ground.
+  the ground. On an aircraft with a landing gear part, only as far as its
+  gear is down (0 degrees with the gear up or belly-landed).
 - **Example**:
   ```json
   "on_ground_pitch": 0.0
+  ```
+
+### `belly_landing_offset`
+- **Format**: float (blocks, 0 or more, default: worked out from the
+  landing gear parts). Aircraft (VTOLs included) only
+- **Description**: How much lower a belly-landed aircraft sits than on its
+  gear: the height from where its gear touches the ground up to the bottom
+  of its fuselage (`scale` applies). It drops by this the moment it
+  belly-lands, and comes back up as its gear comes down after the repair.
+  Its collision box rises by the same amount, so it never sinks into the
+  ground. `0` keeps it where it is.
+- **When omitted (worked out)**: from the model, the lowest point of the
+  main body minus the lowest point of the landing gear parts.
+  - Landing gear parts: the `toggle_parts` with the `landing_gear` or
+    `landing_gear_reversed` trigger, measured as they stand with the gear
+    down (a `landing_gear_reversed` part is modelled up, so it is moved to
+    the far end of its movement first)
+  - Main body: the OBJ groups no part entry names (`toggle_parts`,
+    `spinning_parts`, `weapon_parts`, wheels and so on) - gear hatches and
+    other moving parts are left out
+  - `0` when the gear isn't below the body, or there are no landing gear
+    parts
+- **Record file**: the value is recorded per vehicle in
+  `tudursvehiclemod-generated/<namespace>/vehicles/<path>.belly-landing-offset.txt`
+  in the addon holding the model (as the track rollers'
+  `.track-roller-bounds.txt` are; else `tudursvehiclemod-generated-cache/`
+  beside `tudursvehiclemod-addons`), written or updated whenever the vehicle
+  data loads (start-up, `/reload`, and on a multiplayer client when it
+  connects).
+  ```
+  1
+  source parts
+  model tudur_sample:models/obj/sample_aircraft.obj
+  gear $gear_main_l,$gear_main_r,$gear_nose
+  offset 0.775
+  ```
+  - `source`: `json` (the vehicle JSON's value, recorded), `parts` (worked
+    out from the parts), `none` (no landing gear parts: `0`)
+  - Without a value in the vehicle JSON the file's `offset` is used as it
+    is, so it can be adjusted by hand there - unless its `model` or `gear`
+    (the landing gear part names) no longer match the vehicle data, when it
+    is worked out again; a `source json` record (the value since removed
+    from the vehicle JSON) is worked out again too
+  - A change to the OBJ's geometry alone isn't noticed - delete the record
+    file after one
+- **Example**:
+  ```json
+  "belly_landing_offset": 0.8
   ```
 
 ### `reverse_throttle`

@@ -437,12 +437,54 @@ with no restart.
   <difficulty>`), the screen says the world uses its own settings, and a
   change here doesn't apply to that world.
 
+### Auto-deploy landing gear (`autoDeployLandingGear`) - immediate
+
+- Default: `false`
+- With `true`, a player-flown aircraft or helicopter lowers its landing
+  gear the instant it lands (the old behaviour). With `false` the pilot
+  lowers it with G, and an aircraft landing with its gear up belly-lands
+  (README "Landing gear"). Aircraft flying themselves and ones nobody flies
+  always lower it on landing, whatever this says.
+
+### Aircraft crashes (`aircraftCrashEnabled`) - immediate
+
+- Default: `true`
+- Whether a destroyed aircraft taking more damage in the air (or destroyed
+  by a big enough hit) crashes (README "Destruction and crashes"). With
+  `false`, a destroyed aircraft takes no more damage, as before.
+
 ---
 
 ## 4. Settings that don't appear on the settings screen
 
 These exist in the config files but aren't shown on the in-game settings
 screen, so changing them requires editing the file directly.
+
+### `aircraftCrashDamageFraction` (server settings)
+
+- Default: `0.2`
+- A destroyed aircraft crashes once it takes this fraction of its max
+  health more damage in the air. It also crashes straight away when the
+  hit that destroyed it went this fraction of max health beyond what it
+  had left.
+
+### `aircraftDirectCrashChance` (server settings)
+
+- Default: `0.25`
+- The chance (0-1) that an aircraft destroyed in the air crashes straight
+  away even without the above. 0 turns it off.
+
+### `bellyLandingDamageFraction` (server settings)
+
+- Default: `0.1`
+- The base damage of a belly landing, as a fraction of max health. Armor
+  doesn't reduce it.
+
+### `bellyLandingSpeedDamage` (server settings)
+
+- Default: `0.15`
+- A belly landing's extra damage by speed: this fraction of max health per
+  block/tick (72 km/h) of speed at touchdown.
 
 ### `searchLightBlockOverlayRange` (client settings)
 
@@ -480,7 +522,8 @@ screen, so changing them requires editing the file directly.
   server load down. Takes effect after a server restart.
 - `/reload` drops the in-memory model caches (the hit-detection meshes and
   so on) and reads the OBJ files again. The track roller disk cache
-  (`.track-roller-bounds.txt`) doesn't notice a changed OBJ - delete it by
+  (`.track-roller-bounds.txt`) and the belly landing offset records
+  (`.belly-landing-offset.txt`) don't notice a changed OBJ - delete them by
   hand after editing a model.
 
 ### `fireSupportDesignatorRange` (server settings)

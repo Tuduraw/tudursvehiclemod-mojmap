@@ -209,7 +209,7 @@ Every coordinate is relative to the screen's own center
 | `low_fuel` | Alternates between 1 and 0 at a blinking interval when fuel is low |
 
 ### Status effects
-The status effects from hits (README "Status effects"). `<kind>` is one of `fire`, `flooding`, `engine_failure` and `fuel_leak`.
+The status effects (README "Status effects"). `<kind>` is one of `fire`, `flooding`, `engine_failure`, `fuel_leak` and `belly_landing` (always severity 3).
 
 | Variable | Meaning |
 |---|---|

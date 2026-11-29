@@ -94,9 +94,14 @@ public final class VehicleStatusEffects {
 		return max;
 	}
 
-	/** Hit damage multiplier, by the most severe effect (damageTakenMultiplier). */
+	/** Hit damage multiplier, by the most severe effect (damageTakenMultiplier) - of those that raise it (StatusEffectType.raisesDamageTaken()). */
 	public float damageMultiplier() {
-		int max = this.maxSeverity();
+		int max = 0;
+		for (Map.Entry<StatusEffectType, Integer> entry : this.severity.entrySet()) {
+			if (entry.getKey().raisesDamageTaken()) {
+				max = Math.max(max, entry.getValue());
+			}
+		}
 		if (max == 0) {
 			return 1f;
 		}
@@ -139,7 +144,7 @@ public final class VehicleStatusEffects {
 			scale = Math.min(1.0, damage / fullAt);
 		}
 		for (StatusEffectType type : StatusEffectType.values()) {
-			if (!type.appliesTo(this.vehicle)) {
+			if (!type.fromHits() || !type.appliesTo(this.vehicle)) {
 				continue;
 			}
 			for (int s = StatusEffectType.MAX_SEVERITY; s >= 1; s--) {
@@ -163,16 +168,19 @@ public final class VehicleStatusEffects {
 				|| source.getDirectEntity() instanceof net.minecraft.world.entity.projectile.Projectile);
 	}
 
-	/** Gives the vehicle type at severity (1-3; worse than it has, or the same to restart its repair time), or removes it (0). */
+	/** Gives the vehicle type at severity (1-3; worse than it has, or the same to restart its repair time - one with a fixed severity always at that), or removes it (0). */
 	public void inflict(StatusEffectType type, int newSeverity, boolean notify) {
 		int clamped = Math.max(0, Math.min(StatusEffectType.MAX_SEVERITY, newSeverity));
 		if (clamped == 0) {
 			this.remove(type, null);
 			return;
 		}
+		if (type.fixedSeverity() > 0) {
+			clamped = type.fixedSeverity();
+		}
 		int previous = this.severityOf(type);
 		this.severity.put(type, clamped);
-		int seconds = StatusEffectValues.at(StatusEffectSettings.values().autoRepairSeconds, clamped, -1);
+		int seconds = type.repairsItself() ? StatusEffectValues.at(StatusEffectSettings.values().autoRepairSeconds, clamped, -1) : -1;
 		this.autoRepairTicks.put(type, seconds < 0 ? -1 : seconds * TICKS_PER_SECOND);
 		// One in a repair under way stays in it: its time and repair items follow its new severity (tickRepair()).
 		this.dirty = true;
@@ -443,6 +451,10 @@ public final class VehicleStatusEffects {
 		this.repairItemsUsed += takeRepairItems(player, values, cost);
 		this.repairDone++;
 		this.remove(type, Event.REPAIRED);
+		if (type == StatusEffectType.BELLY_LANDING) {
+			// Back on its wheels: the gear comes down with the repair.
+			this.vehicle.tudursvehiclemod$setGearDeployed(true);
+		}
 	}
 
 	/** The end of a repair: tells how it went (REPAIR_DONE - or REPAIR_NO_ITEM when nothing at all could be repaired) and clears it. */
@@ -584,7 +596,7 @@ public final class VehicleStatusEffects {
 			int s = this.severityOf(type);
 			bits |= s << (type.ordinal() * 2);
 			if (s > 0 && this.autoRepairTicks.getOrDefault(type, -1) < 0) {
-				bits |= 1 << (8 + type.ordinal());
+				bits |= 1 << (MANUAL_BIT + type.ordinal());
 			}
 		}
 		int repairingBits = 0;
@@ -600,13 +612,21 @@ public final class VehicleStatusEffects {
 		return (repairingBits & (1 << type.ordinal())) != 0;
 	}
 
-	/** Severities and manual-repair flags packed as the vehicle syncs them: severity in 2 bits per type (ordinal x 2), and bit 8 + ordinal set when that one won't repair itself. */
+	/** Where the manual-repair flags start in the synced bits (after 2 severity bits for each of up to 8 types). */
+	private static final int MANUAL_BIT = 16;
+
+	/** Severities and manual-repair flags packed as the vehicle syncs them: severity in 2 bits per type (ordinal x 2), and bit MANUAL_BIT + ordinal set when that one won't repair itself. */
 	public static int severityFromBits(int bits, StatusEffectType type) {
 		return (bits >> (type.ordinal() * 2)) & 3;
 	}
 
 	public static boolean needsManualRepairFromBits(int bits, StatusEffectType type) {
-		return (bits & (1 << (8 + type.ordinal()))) != 0;
+		return (bits & (1 << (MANUAL_BIT + type.ordinal()))) != 0;
+	}
+
+	/** Horizontal distance the vehicle moved over the last server tick, from its own positions (blocks a tick). */
+	public double measuredHorizontalSpeed() {
+		return this.horizontalSpeed;
 	}
 
 	private void notifyPlayers(Event event, StatusEffectType type, int severity, int value, String item) {
@@ -654,8 +674,8 @@ public final class VehicleStatusEffects {
 					if (s < 1 || s > StatusEffectType.MAX_SEVERITY) {
 						continue;
 					}
-					this.severity.put(type, s);
-					this.autoRepairTicks.put(type, fields.length >= 3 ? Integer.parseInt(fields[2]) : -1);
+					this.severity.put(type, type.fixedSeverity() > 0 ? type.fixedSeverity() : s);
+					this.autoRepairTicks.put(type, fields.length >= 3 && type.repairsItself() ? Integer.parseInt(fields[2]) : -1);
 				} catch (NumberFormatException ignored) {
 					// A broken entry is dropped.
 				}

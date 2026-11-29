@@ -1377,6 +1377,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		this.entityData.set(HEALTH, Math.max(0f, newHealth));
 		if (newHealth <= 0f) {
 			this.tudursvehiclemod$onDestroyed(world);
+			this.tudursvehiclemod$onDestroyedBy(world, -newHealth);
 		}
 	}
 
@@ -2516,9 +2517,12 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		}
 		boolean grounded = this.onGround() || this.isInWater();
 		if (grounded && !this.wasGroundedForGear) {
-			// Just landed - auto-deploy, same as MC Heli's own automatic behavior.
-			this.entityData.set(GEAR_DEPLOYED, true);
+			// Just landed: the landing's consequences first (AircraftEntity: a belly landing with the gear up), then the gear lowers itself - MC Heli's own automatic behavior - when the server config's autoDeployLandingGear asks for it, or always for a vehicle no player flies (an autopilot remembers its gear). Server side; the gear state is synced.
 			this.tudursvehiclemod$onJustLanded();
+			if (!this.level().isClientSide() && (com.example.tudursvehiclemod.VehicleModServerConfig.get().autoDeployLandingGear
+					|| !(this.getControllingPassenger() instanceof Player))) {
+				this.entityData.set(GEAR_DEPLOYED, true);
+			}
 		}
 		this.wasGroundedForGear = grounded;
 		float target = this.entityData.get(GEAR_DEPLOYED) ? 0f : 1f;
@@ -2530,13 +2534,30 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		}
 	}
 
-	/** Manually flips the gear's own target (deployed &lt;-&gt; retracted), independent of the automatic behavior. */
+	/** Manually flips the gear's own target (deployed &lt;-&gt; retracted), independent of the automatic behavior. Not while belly-landed (StatusEffectType.BELLY_LANDING): the gear stays up until the repair lowers it. */
 	public void toggleLandingGear() {
+		if (this.tudursvehiclemod$getStatusSeverity(com.example.tudursvehiclemod.entity.status.StatusEffectType.BELLY_LANDING) > 0) {
+			return;
+		}
 		this.entityData.set(GEAR_DEPLOYED, !this.entityData.get(GEAR_DEPLOYED));
 	}
 
 	/** Called exactly once at the moment this vehicle touches down (see updateLandingGear()'s own doc for the exact "just landed" transition this fires on) - empty by default. Overridden by AircraftEntity for its own roll-angle-based landing attitude damage/destruction rules. */
 	protected void tudursvehiclemod$onJustLanded() {
+	}
+
+	/** Whether this vehicle's model has a landing gear part (a toggle part with the landing_gear or landing_gear_reversed trigger) - one without has fixed gear, or none, as far as landing goes. */
+	public boolean tudursvehiclemod$hasLandingGearPart() {
+		VehicleDefinition def = this.getDefinition();
+		if (def == null) {
+			return false;
+		}
+		for (com.example.tudursvehiclemod.asset.TogglePart part : def.toggleParts()) {
+			if ("landing_gear".equals(part.trigger()) || "landing_gear_reversed".equals(part.trigger())) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Raw target state (not the eased animation progress. */
@@ -4786,6 +4807,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		}
 		this.entityData.set(HEALTH, 0f);
 		this.tudursvehiclemod$onDestroyed(world);
+		this.tudursvehiclemod$onDestroyedBy(world, 0f);
 	}
 
 	/** Applies amount directly to health, bypassing armor reduction - for gradual damage-over-time mechanics armor shouldn't be able to deflect. */
@@ -4797,7 +4819,32 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		this.entityData.set(HEALTH, Math.max(0f, newHealth));
 		if (newHealth <= 0f) {
 			this.tudursvehiclemod$onDestroyed(world);
+			this.tudursvehiclemod$onDestroyedBy(world, -newHealth);
 		}
+	}
+
+	/** Called right after damage destroyed this vehicle (its health reached 0 and tudursvehiclemod$onDestroyed() ran), with how far the damage went beyond the health it had left (0 for a forced destruction). Nothing by default; AircraftEntity may go straight into a crash. Server side. */
+	protected void tudursvehiclemod$onDestroyedBy(ServerLevel world, float overkill) {
+	}
+
+	/** Whether this vehicle, once destroyed, still takes hits (tudursvehiclemod$hurtWreck()). False by default: a wreck takes no more damage. */
+	protected boolean tudursvehiclemod$takesWreckDamage() {
+		return false;
+	}
+
+	/** A hit on this vehicle once destroyed, when tudursvehiclemod$takesWreckDamage() - damage after armor and damage zones (the wreck's health stays 0). Returns whether it counted. Server side. */
+	protected boolean tudursvehiclemod$hurtWreck(ServerLevel world, DamageSource source, float damage) {
+		return false;
+	}
+
+	/** An explosion at (x, y, z) of power, created at the start of the next server tick like a destroyed vehicle's own (see PENDING_EXPLOSIONS), with the server's blast and block multipliers. */
+	protected void tudursvehiclemod$queueExplosion(ServerLevel world, double x, double y, double z, float power) {
+		PENDING_EXPLOSIONS.add(new PendingExplosion(world, this, x, y, z, power));
+	}
+
+	/** The power of the explosion this vehicle makes when destroyed: by its size, 1-4. */
+	protected float tudursvehiclemod$destructionExplosionPower() {
+		return Mth.clamp((this.getDefinition().width() + this.getDefinition().height()) * 0.5f, 1.0f, 4.0f);
 	}
 
 	/** Where the hit being handled by hurtServer() struck, when its caller knows (tudursvehiclemod$hurtAt()). */
@@ -4934,7 +4981,11 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 
 	@Override
 	public boolean hurtServer(ServerLevel world, DamageSource source, float amount) {
-		if (this.isRemoved() || this.tudursvehiclemod$isDestroyed()) {
+		if (this.isRemoved()) {
+			return false;
+		}
+		boolean wreck = this.tudursvehiclemod$isDestroyed();
+		if (wreck && !this.tudursvehiclemod$takesWreckDamage()) {
 			return false;
 		}
 		VehicleDefinition def = this.getDefinition();
@@ -4948,6 +4999,9 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		}
 		// ArmorMaxDamage - caps the reduced damage, rounding it DOWN to this value rather than letting a single huge hit apply in full - per MC Heli's own documented..
 		reduced = Math.min(reduced, def.armorMaxDamage());
+		if (wreck) {
+			return this.tudursvehiclemod$hurtWreck(world, source, reduced);
+		}
 		// Status effects: a severe one makes every hit do more (damageTakenMultiplier), and a weapon's hit or an explosion may cause new ones.
 		com.example.tudursvehiclemod.entity.status.VehicleStatusEffects status = this.tudursvehiclemod$getStatusEffects();
 		reduced *= status.damageMultiplier();
@@ -4955,6 +5009,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		this.entityData.set(HEALTH, Math.max(0f, newHealth));
 		if (newHealth <= 0f) {
 			this.tudursvehiclemod$onDestroyed(world);
+			this.tudursvehiclemod$onDestroyedBy(world, -newHealth);
 		} else if (com.example.tudursvehiclemod.entity.status.VehicleStatusEffects.isHit(source, this.pendingImpactPoint != null)) {
 			status.onHit(world, reduced);
 		}
@@ -4986,8 +5041,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 	private void tudursvehiclemod$onDestroyed(ServerLevel world) {
 		// A wreck has no status effects left to show or repair.
 		this.tudursvehiclemod$getStatusEffects().clearAll();
-		float explosionPower = Mth.clamp(
-				(this.getDefinition().width() + this.getDefinition().height()) * 0.5f, 1.0f, 4.0f);
+		float explosionPower = this.tudursvehiclemod$destructionExplosionPower();
 		// Per PENDING_EXPLOSIONS' own doc: deferred to next tick rather than created immediately, to break a recursive chain-reaction stack overflow through several clustered vehicles.
 		PENDING_EXPLOSIONS.add(new PendingExplosion(world, this, this.getX(), this.getY(), this.getZ(), explosionPower));
 		// Every passenger stays aboard the wreck, undamaged, until they get off themselves (the dismount key, or Alt+Space on a vehicle with enableEjectionSeat - tudursvehiclemod$tryEjectSeat()). Destruction used to eject everyone on an ejection-seat vehicle automatically; the seat is the occupant's choice now, as in MC Heli. The exceptions put a player back where they came from instead of leaving them on a wreck: a player piloting this aircraft under Carrier control returns to their mothership seat (AircraftEntity's carrierPlayerControlled), a Midget's crew to its mothership (tudursvehiclemod$tryReturnPlayerOnDestroyed()), a remote controller to their station (tudursvehiclemod$tryExitRemoteControl() below). If such a return fails (mothership gone, seat taken), the player simply stays aboard like everyone else. Snapshotted into a fresh list first since a return calls stopRiding().

@@ -313,7 +313,9 @@ looping** possible.
 ### `OnGroundPitch` (ground attitude)
 
 While grounded/surfaced and **sufficiently slowed down (15% of top speed
-or below)**, pitch eases toward a configured angle (degrees) - this
+or below)**, pitch eases toward a configured angle (degrees) (on an aircraft
+with a landing gear part, only as far as its gear is down: 0 degrees with
+the gear up or belly-landed, part of it while the gear moves) - this
 applies whether piloted or not. Immediately after landing, while still
 rolling out with speed remaining, the attitude at the moment of touchdown
 is held as-is, and the transition to ground attitude only begins once
@@ -419,12 +421,58 @@ drawn as-is (or nearly as-is) with no code changes.
 
 ### Landing gear
 
-- **Automatic deployment**: deploys automatically the instant it lands.
-  Never automatically retracts (manual only)
 - **Manual retract/deploy**: G key (default,
-  `key.tudursvehiclemod.gear_toggle`). The next actual landing overrides
-  this with automatic deployment again
+  `key.tudursvehiclemod.gear_toggle`)
+- **Automatic deployment**: off by default. With the server setting
+  `autoDeployLandingGear` on, a player-flown aircraft or helicopter lowers
+  its gear the instant it lands (the old behaviour). Aircraft flying
+  themselves (CAS, carrier aircraft, drones) and ones nobody flies always
+  lower it on landing. Never retracts automatically
 - Top speed drops while deployed (as above)
+- **Belly landing**: a player landing an aircraft (VTOLs included) that has
+  a landing gear part on the ground (a deck too, not the water) with its gear
+  not fully down belly-lands (not with automatic deployment on)
+  - It takes 10% of its max health in damage, plus more by its speed at
+    touchdown (15% of max health per block/tick), past its armor
+  - It gets the "Belly Landing" status effect: no control at all (throttle
+    and steering) until repaired - it grinds to a halt on the ground. It never
+    goes away on its own, on any difficulty; a manual repair fixes it (as a
+    critical one: the aircraft stopped, 3 repair items, 10 s on Hard and
+    Realistic), and lowers the gear
+  - Belly-landed or with the gear up, `on_ground_pitch` doesn't apply (it
+    rests level)
+  - A belly-landed aircraft sits `belly_landing_offset` lower (the height
+    from where the gear touches the ground up to the bottom of the
+    fuselage), and comes back up as its gear comes down after the repair.
+    Without one in the vehicle JSON it is worked out from how far the
+    landing gear parts reach below the main body, and recorded in
+    `tudursvehiclemod-generated` ([Readme_Vehicle.md](Readme_Vehicle.md))
+  - The gear can't be worked with G while belly-landed (the repair lowers it)
+  - The amounts are the server settings `bellyLandingDamageFraction` and
+    `bellyLandingSpeedDamage`
+
+### Destruction and crashes
+
+- **Destroyed**: at 0 health an aircraft is destroyed - its engine stops
+  (throttle held at 0) and its controls work at a tenth (as before)
+- **Crash**: a destroyed aircraft (VTOLs included) that takes another 20% of
+  its max health in damage in the air is wrecked beyond that and crashes
+  - When the hit that destroyed it went more than 20% of its max health
+    beyond what it had left, it crashes straight away, without the destroyed
+    stage - and, short of that, still does at a chance (25% by default)
+  - A crashing aircraft can't be flown; one of these happens at random, and
+    it falls fast:
+    - **Vertical dive**: straight down, nose at the ground
+    - **Spin**: nose down, turning fast as it falls
+    - **Rolling dive**: rolling over and over in a steep dive, keeping its speed
+    - **Mid-air explosion**: a big explosion on the spot (twice the
+      aircraft's own destruction explosion), the wreck tumbling down
+  - Hitting the ground or a wall, it explodes and stays there as a wreck.
+    Into the water, it sinks without exploding
+  - A wreck on the ground or the water still takes no more damage, as before
+  - On/off, the threshold and the chance are the server settings
+    `aircraftCrashEnabled`, `aircraftCrashDamageFraction` and
+    `aircraftDirectCrashChance`
 
 ### Hatches/canopies
 
@@ -913,6 +961,7 @@ A hit from a weapon's projectile or an explosion may give the vehicle a status e
 | Flooding (`flooding`) | Ships and submarines only | Lower top speed. From serious up, damage every second as well |
 | Engine failure (`engine_failure`) | All but static emplacements | Lower top speed. At critical the engine stops and the vehicle barely moves (speed x0.05) |
 | Fuel leak (`fuel_leak`) | Vehicles with fuel | Loses a fraction of max fuel every second |
+| Belly landing (`belly_landing`) | Aircraft with a landing gear part | Not from hits: from landing with the gear up (see "Landing gear"). No control until repaired. No severity (counts as critical), never goes away on its own |
 
 - **Severity**: each status effect comes in three severities: light, serious and critical. The higher, the stronger its effect, and also (the defaults, Normal):
   - **More damage taken**: by the worst status effect, hits do more damage (serious x1.1, critical x1.25)
@@ -1208,7 +1257,8 @@ this project's own `VehicleDefinition` JSON format.
 - **Toggle parts** (`toggle_parts`): hatches/canopies (`AddPartHatch`/
   `AddPartSlideHatch`/`AddPartCanopy`/`AddPartSlideCanopy`, opened/closed
   with H), landing gear (`AddPartLG`/`AddPartLGRev`/`AddPartSlideRotLG`,
-  automatic deployment plus manual retraction). Several directive kinds
+  lowered and raised with G; lowering itself on landing is a server
+  setting). Several directive kinds
   within the same naming family (e.g. a mix of `AddPartLG` and
   `AddPartSlideRotLG`) are numbered based on their own actual order of
   appearance in the file, so naming never collides

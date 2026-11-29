@@ -155,6 +155,16 @@ public class ServerConfigMenuScreen extends Screen {
 				() -> config.statusEffects.difficulty = tudursvehiclemod$statusDifficulty(config).next().id()));
 
 		entries.add(new ConfigEntry(
+				tudursvehiclemod$toggleLabel("gui.tudursvehiclemod.server_config.auto_deploy_landing_gear", config.autoDeployLandingGear),
+				"gui.tudursvehiclemod.server_config.auto_deploy_landing_gear.tooltip",
+				() -> config.autoDeployLandingGear = !config.autoDeployLandingGear));
+
+		entries.add(new ConfigEntry(
+				tudursvehiclemod$toggleLabel("gui.tudursvehiclemod.server_config.aircraft_crash", config.aircraftCrashEnabled),
+				"gui.tudursvehiclemod.server_config.aircraft_crash.tooltip",
+				() -> config.aircraftCrashEnabled = !config.aircraftCrashEnabled));
+
+		entries.add(new ConfigEntry(
 				Component.translatable("gui.tudursvehiclemod.server_config.autopilot_collision_avoidance",
 						Component.translatable(config.autopilotCollisionAvoidance ? "options.on" : "options.off")),
 				"gui.tudursvehiclemod.server_config.autopilot_collision_avoidance.tooltip",

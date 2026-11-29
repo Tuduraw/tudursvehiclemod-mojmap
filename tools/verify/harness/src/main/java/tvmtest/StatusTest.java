@@ -400,7 +400,7 @@ final class StatusTest {
 	}
 
 	/** A player that isn't connected (nor in the world), but can ride - Fabric's own FakePlayer refuses to ride anything. Packets to it go nowhere (Fabric's fake network handler). */
-	private static final class RidingFakePlayer extends net.minecraft.server.network.ServerPlayerEntity {
+	static final class RidingFakePlayer extends net.minecraft.server.network.ServerPlayerEntity {
 		RidingFakePlayer(ServerWorld world) {
 			super(world.getServer(), world, new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "tvmrepair"), net.minecraft.network.packet.c2s.common.SyncedClientOptions.createDefault());
 			this.networkHandler = new net.fabricmc.fabric.impl.event.interaction.FakePlayerNetworkHandler(this);

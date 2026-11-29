@@ -159,6 +159,11 @@ public class VtolEntity extends AircraftEntity {
 
 	@Override
 	protected void updateVehicleMovement(VehicleDefinition def) {
+		// A crash, in either mode, and a belly landing in helicopter mode move as AircraftEntity's own do (no control either way).
+		if (this.tudursvehiclemod$isCrashed() || (this.tudursvehiclemod$isBellyLanded() && isHelicopterMode())) {
+			super.updateVehicleMovement(def);
+			return;
+		}
 		// Checked FIRST, before even the takeoff dispatch just below, so it takes priority regardless of which mode this vehicle happens to currently be in. See tudursvehiclemod$updateVtolDroneLanding()'s own doc for the full routine.
 		if (this.tudursvehiclemod$getDroneLandingCenter() != null) {
 			tudursvehiclemod$updateVtolDroneLanding(def);
@@ -822,7 +827,7 @@ public class VtolEntity extends AircraftEntity {
 		float[] current = extractYawPitchRoll(this.orientation);
 		float baseSmoothing = 0.3f;
 		float newYaw = current[0] + Mth.wrapDegrees(this.groundAttitudeTargetYaw - current[0]) * baseSmoothing;
-		float newPitch = current[1] + (-def.onGroundPitch() - current[1]) * baseSmoothing;
+		float newPitch = current[1] + (-this.tudursvehiclemod$groundPitch(def) - current[1]) * baseSmoothing;
 		float rollSmoothing = Math.min(1f, baseSmoothing * GROUND_ROLL_SMOOTHING_MULTIPLIER);
 		float newRoll = current[2] + (0f - current[2]) * rollSmoothing;
 		this.setOrientationFromEuler(newYaw, newPitch, newRoll);

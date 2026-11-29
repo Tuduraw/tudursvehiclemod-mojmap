@@ -20,8 +20,11 @@ public final class StatusEffectNotifications {
 		return severity >= 3 ? ChatFormatting.RED : severity == 2 ? ChatFormatting.GOLD : ChatFormatting.YELLOW;
 	}
 
-	/** "Fire (Serious)" - the effect's name with its severity. */
+	/** "Fire (Serious)" - the effect's name with its severity (just the name for one with a fixed severity, such as a belly landing). */
 	public static Component describe(StatusEffectType type, int severity) {
+		if (type.fixedSeverity() > 0) {
+			return Component.translatable(type.langKey());
+		}
 		return Component.translatable("status.tudursvehiclemod.with_severity", Component.translatable(type.langKey()),
 				Component.translatable("status.tudursvehiclemod.severity." + Math.max(1, Math.min(3, severity))));
 	}

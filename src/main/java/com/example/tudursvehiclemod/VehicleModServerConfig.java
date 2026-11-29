@@ -89,6 +89,24 @@ public final class VehicleModServerConfig {
 	/** Status effects (fire, flooding, engine failure, fuel leak - entity.status): "difficulty" (casual / easy / normal / hard / realistic / custom - StatusEffectDifficulty) and the "custom" values used when it is "custom" (entity.status.StatusEffectValues). A world can have its own instead ("/tvm statuseffects world <difficulty>" - StatusEffectSettings). Read fresh, so a change applies at once. */
 	public com.example.tudursvehiclemod.entity.status.StatusEffectSettings.Block statusEffects = new com.example.tudursvehiclemod.entity.status.StatusEffectSettings.Block();
 
+	/** Landing gear lowers itself the moment a player-flown aircraft or helicopter touches down (the old behaviour). Off by default: the pilot lowers it (G), and an aircraft landing with its gear up belly-lands (bellyLanding* below). Aircraft flying themselves (CAS, carrier aircraft, drones, an aircraft nobody flies) always lower it on touching down. */
+	public boolean autoDeployLandingGear = false;
+
+	/** A player-flown aircraft (AircraftEntity, VTOL included) with a landing gear part touching solid ground with its gear not fully down takes this fraction of its max health in damage, plus bellyLandingSpeedDamage per block/tick of its speed, and gets the belly landing status effect (no control until repaired by hand - entity.status.StatusEffectType.BELLY_LANDING). Not with autoDeployLandingGear on. */
+	public double bellyLandingDamageFraction = 0.1;
+
+	/** See bellyLandingDamageFraction: the extra damage, as a fraction of max health per block/tick (72 km/h) of the aircraft's speed when it touched down. */
+	public double bellyLandingSpeedDamage = 0.15;
+
+	/** Destroyed aircraft (AircraftEntity, VTOL included) can be wrecked beyond that into a crash: out of control, falling fast in one of several ways at random (a vertical dive, a spin, a rolling dive, an explosion in mid-air), then exploding where it comes down. A destroyed aircraft in the air goes into a crash once it takes aircraftCrashDamageFraction of its max health more damage, or straight away when the hit that destroyed it went that far beyond its remaining health - or, at aircraftDirectCrashChance, anyway. On by default. */
+	public boolean aircraftCrashEnabled = true;
+
+	/** See aircraftCrashEnabled: how much more damage (a fraction of max health) a destroyed aircraft takes before it crashes. */
+	public double aircraftCrashDamageFraction = 0.2;
+
+	/** See aircraftCrashEnabled: the chance (0-1) that an aircraft destroyed in the air goes straight into a crash even when the hit wasn't big enough to. */
+	public double aircraftDirectCrashChance = 0.25;
+
 	/** Tells players about vehicles beyond the range the game sends entities in, so that clients with an LOD mod (and renderFarVehicles on) can draw them over its distant terrain (entity.FarVehicleSync). Off by default: it lets players see where far-away vehicles are. */
 	public boolean farVehicleSyncEnabled = false;
 

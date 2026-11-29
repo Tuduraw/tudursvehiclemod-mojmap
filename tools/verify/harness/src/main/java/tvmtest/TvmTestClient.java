@@ -67,8 +67,11 @@ public class TvmTestClient implements ClientModInitializer {
 			for (var type : com.example.tudursvehiclemod.entity.status.StatusEffectType.values()) {
 				sb.append(type.id).append('=').append(vars.get("status_" + type.id).intValue()).append(vars.get("status_" + type.id + "_manual") > 0 ? "M" : "").append(' ');
 			}
-			TvmTest.LOG.info("[tvmtest] STATUSCHECK t={} {}max={} speedMul={} repairing={} progress={} pos={}", statusTicks, sb, vars.get("status_max").intValue(),
-					r(v.tudursvehiclemod$getStatusSpeedMultiplier()), Integer.toBinaryString(v.tudursvehiclemod$getStatusRepairingBits()), r(v.tudursvehiclemod$getStatusRepairProgress()), v.getBlockPos().toShortString());
+			TvmTest.LOG.info("[tvmtest] STATUSCHECK t={} {}max={} speedMul={} repairing={} progress={} pos={}{}", statusTicks, sb, vars.get("status_max").intValue(),
+					r(v.tudursvehiclemod$getStatusSpeedMultiplier()), Integer.toBinaryString(v.tudursvehiclemod$getStatusRepairingBits()), r(v.tudursvehiclemod$getStatusRepairProgress()), v.getBlockPos().toShortString(),
+					v instanceof com.example.tudursvehiclemod.entity.AircraftEntity aircraft
+							? " crash=" + aircraft.tudursvehiclemod$getCrashPattern() + " destroyed=" + aircraft.tudursvehiclemod$isDestroyed() + " ypr=" + r(aircraft.getYaw()) + "/" + r(aircraft.getPitch()) + "/" + r(aircraft.getRoll()) + " vy=" + r(aircraft.getVelocity().y) + " y=" + r(aircraft.getY()) + " boxY=" + r(aircraft.getBoundingBox().minY) + " bellyOffset=" + r(aircraft.tudursvehiclemod$getAppliedBellyOffset())
+							: "");
 		}
 		if (statusTicks == 90 || statusTicks == 300) {
 			net.minecraft.client.util.ScreenshotRecorder.saveScreenshot(client.runDirectory, "status-" + statusTicks + ".png", client.getFramebuffer(), 1, text -> {});

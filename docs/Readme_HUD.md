@@ -193,7 +193,7 @@ If = lock_progress > 0 && !locked
 | `low_fuel` | 燃料低下時、点滅間隔で1と0を交互に返す |
 
 ### 状態異常
-被弾時の状態異常(README「状態異常」)です。`<種類>`は`fire`(火災)・`flooding`(浸水)・`engine_failure`(機関損傷)・`fuel_leak`(燃料漏れ)のいずれかです。
+状態異常(README「状態異常」)です。`<種類>`は`fire`(火災)・`flooding`(浸水)・`engine_failure`(機関損傷)・`fuel_leak`(燃料漏れ)・`belly_landing`(胴体着陸。重大度は常に3)のいずれかです。
 
 | 変数名 | 内容 |
 |---|---|
