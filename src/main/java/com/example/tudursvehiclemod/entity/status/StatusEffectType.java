@@ -11,7 +11,7 @@ public enum StatusEffectType {
 	FIRE("fire"),
 	/** Water coming in: slower (floodingSpeedMultiplier), and from severity 2 losing health (floodingDamagePerSecond). Ships and submarines only. */
 	FLOODING("flooding"),
-	/** Damaged engine: a lower top speed (engineSpeedMultiplier) - at severity 3 by default none at all, the engine has stopped. Not for an emplacement, which has no engine. */
+	/** Damaged engine: a lower highest throttle (engineMaxThrottle: 70%, 50%, 0% by default) - at 0 the engine has stopped, as with an empty tank. Not for an emplacement, which has no engine. */
 	ENGINE_FAILURE("engine_failure"),
 	/** Fuel running out of the tank (fuelLeakPerSecond, of the vehicle's own max fuel). Only for a vehicle that uses fuel. */
 	FUEL_LEAK("fuel_leak"),

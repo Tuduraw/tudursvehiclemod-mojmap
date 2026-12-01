@@ -25,6 +25,9 @@ public class VehicleProjectileRenderer extends EntityRenderer<VehicleModelProjec
 	@Override
 	public boolean shouldRender(VehicleModelProjectileEntity entity, net.minecraft.client.renderer.culling.Frustum frustum,
 			double x, double y, double z) {
+		if (ProjectileGlowRenderer.alwaysRender(entity)) {
+			return true;
+		}
 		Boolean override = RenderDistanceHelper.tudursvehiclemod$overrideShouldRender(
 				entity.getX(), entity.getY(), entity.getZ(), x, y, z);
 		if (override != null) {
@@ -54,6 +57,7 @@ public class VehicleProjectileRenderer extends EntityRenderer<VehicleModelProjec
 		state.light = this.getPackedLightCoords(entity, tickProgress);
 		// Per Readme_Weapon.txt's own BulletColor/BulletColorInWater doc.
 		state.tintColor = entity.tudursvehiclemod$getBulletColor();
+		ProjectileGlowRenderer.extract(entity, state.glow, state.x, state.y, state.z);
 	}
 
 	@Override
@@ -83,6 +87,7 @@ public class VehicleProjectileRenderer extends EntityRenderer<VehicleModelProjec
 			});
 			matrices.popPose();
 		}
+		ProjectileGlowRenderer.submit(state.glow, matrices, queue, cameraState);
 		super.submit(state, matrices, queue, cameraState);
 	}
 }

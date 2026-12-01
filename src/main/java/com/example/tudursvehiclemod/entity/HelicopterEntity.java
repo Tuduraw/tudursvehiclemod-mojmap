@@ -188,7 +188,10 @@ public class HelicopterEntity extends AbstractVehicleEntity implements FreeCamer
 			// doc for why the latter never reads true for a mounted pilot.
 			boolean pilotJumping = tudursvehiclemod$isPilotJumping(player);
 			// This vehicle's own vertical throttle logic never checked fuel at all, letting it keep flying (or even climbing) with an empty tank. Out of fuel, the engine has no power to produce lift at all - verticalThrottle can only ever decrease (autorotation-style controlled descent), regardless of whatever the player is actually pressing.
-			if (this.tudursvehiclemod$isOutOfFuel()) {
+			// An engine failure limits the lift as it does any throttle (as a fraction of full power: -1 none, 0 a hover, 1 full) - down like an empty tank once the engine has stopped.
+			float verticalMax = 2f * this.tudursvehiclemod$getEngineThrottleCap() - 1f;
+			float verticalBefore = this.verticalThrottle;
+			if (this.tudursvehiclemod$isEngineStopped()) {
 				this.verticalThrottle = Math.max(-1f, this.verticalThrottle - VERTICAL_THROTTLE_STEP);
 			} else if (pilotJumping && !this.isDescending()) {
 				this.verticalThrottle = Math.min(1f, this.verticalThrottle + VERTICAL_THROTTLE_STEP);
@@ -198,6 +201,10 @@ public class HelicopterEntity extends AbstractVehicleEntity implements FreeCamer
 				this.verticalThrottle = Math.max(verticalReturnTarget, this.verticalThrottle - verticalReturnStep);
 			} else if (this.verticalThrottle < verticalReturnTarget) {
 				this.verticalThrottle = Math.min(verticalReturnTarget, this.verticalThrottle + verticalReturnStep);
+			}
+			if (this.verticalThrottle > verticalMax) {
+				// Above what the damaged engine gives (just damaged while climbing): down towards it, however the controls are held.
+				this.verticalThrottle = Math.max(-1f, Math.max(verticalMax, Math.min(this.verticalThrottle, verticalBefore) - VERTICAL_THROTTLE_STEP));
 			}
 			setThrottleDirect(this.verticalThrottle);
 

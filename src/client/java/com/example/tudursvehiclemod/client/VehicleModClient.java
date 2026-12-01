@@ -23,7 +23,6 @@ import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
 import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.entity.ThrownItemRenderer;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.PackType;
 import org.lwjgl.glfw.GLFW;
@@ -252,7 +251,8 @@ public class VehicleModClient implements ClientModInitializer {
 		}
 
 		// Weapon projectiles piggyback on vanilla's "flying item" renderer (same one snowballs/eggs use).
-		EntityRendererRegistry.register(ModEntityTypes.VEHICLE_PROJECTILE, ThrownItemRenderer::new);
+		// The thrown-item sprite as before, plus tracer and flare glows (VehicleBulletRenderer, asset.WeaponEffects).
+		EntityRendererRegistry.register(ModEntityTypes.VEHICLE_PROJECTILE, com.example.tudursvehiclemod.client.render.VehicleBulletRenderer::new);
 		EntityRendererRegistry.register(ModEntityTypes.VEHICLE_MODEL_PROJECTILE,
 				com.example.tudursvehiclemod.client.render.VehicleProjectileRenderer::new);
 

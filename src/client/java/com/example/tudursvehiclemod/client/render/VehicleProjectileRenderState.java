@@ -14,4 +14,6 @@ public class VehicleProjectileRenderState extends EntityRenderState {
 	public int light;
 	/** Per Readme_Weapon.txt's own BulletColor/BulletColorInWater doc - packed ARGB, opaque white (no tint) by default. */
 	public int tintColor = 0xFFFFFFFF;
+	/** A tracer's or a flare's glow - see ProjectileGlowRenderer. */
+	public final ProjectileGlowRenderer.Glow glow = new ProjectileGlowRenderer.Glow();
 }

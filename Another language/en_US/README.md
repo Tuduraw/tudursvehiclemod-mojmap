@@ -959,10 +959,15 @@ A hit from a weapon's projectile or an explosion may give the vehicle a status e
 |---|---|---|
 | Fire (`fire`) | All | Damage every second, a fraction of max health. Flames and smoke |
 | Flooding (`flooding`) | Ships and submarines only | Lower top speed. From serious up, damage every second as well |
-| Engine failure (`engine_failure`) | All but static emplacements | Lower top speed. At critical the engine stops and the vehicle barely moves (speed x0.05) |
+| Engine failure (`engine_failure`) | All but static emplacements | A lower maximum throttle (light 70%, moderate 50%). At critical the engine stops (0%): no movement, as with an empty tank. A helicopter or a hovering VTOL loses lift - 50% only holds a hover, below that it sinks. A vehicle flying itself (an autopilot, nobody aboard) has its top speed lowered by the same fraction instead (x0.05 at critical) |
 | Fuel leak (`fuel_leak`) | Vehicles with fuel | Loses a fraction of max fuel every second |
 | Belly landing (`belly_landing`) | Aircraft with a landing gear part | Not from hits: from landing with the gear up (see "Landing gear"). No control until repaired. No severity (counts as critical), never goes away on its own |
 
+- **Adjusting the chances**: a vehicle JSON's `status_effect_chance` and a
+  weapon file's `StatusEffectChance` multiply the chances per vehicle and
+  per weapon (absent: as they are; `0`: never; above `1`: more often; the
+  two multiply together - [Readme_Vehicle.md](Readme_Vehicle.md),
+  [Readme_Weapon.md](Readme_Weapon.md))
 - **Severity**: each status effect comes in three severities: light, serious and critical. The higher, the stronger its effect, and also (the defaults, Normal):
   - **More damage taken**: by the worst status effect, hits do more damage (serious x1.1, critical x1.25)
   - **Time until it goes away on its own**: light 10 s, serious 20 s. Critical never goes away on its own: it needs a manual repair

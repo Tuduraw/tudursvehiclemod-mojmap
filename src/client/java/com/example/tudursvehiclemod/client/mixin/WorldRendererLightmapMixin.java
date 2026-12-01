@@ -43,11 +43,10 @@ public class WorldRendererLightmapMixin {
 	private static void tudursvehiclemod$applySearchLight(BlockPos pos, CallbackInfoReturnable<Integer> cir) {
 		// TERRAIN lighting is "dynamic_light" only. This path takes effect only when a chunk is rebuilt, so leaving it on in "beam" mode is exactly what made that mode quietly chunk-rebuild-dependent - the thing it exists to avoid. Entity lighting is deliberately NOT gated this way (see EntityRendererLightMixin's own doc).
 		var config = com.example.tudursvehiclemod.client.VehicleModClient.getConfig();
-		if (config == null || !"dynamic_light".equals(config.searchLightMode)) {
-			return;
-		}
+		boolean dynamicLight = config != null && "dynamic_light".equals(config.searchLightMode);
 		// getLightLevelAt() early-outs on an empty light list, so a world with no lit search light in it pays almost nothing for this being here at all - which matters, because this is called for a very large number of positions per frame.
-		int searchLightLevel = SearchLightIllumination.getLightLevelAt(Vec3.atCenterOf(pos));
+		// Burning illumination rounds (asset.WeaponEffects) light the terrain in either mode - only they, outside "dynamic_light" (SearchLightIllumination.tudursvehiclemod$applyFlareChunkRebuild()).
+		int searchLightLevel = dynamicLight ? SearchLightIllumination.getLightLevelAt(Vec3.atCenterOf(pos)) : SearchLightIllumination.getFlareLightLevelAt(Vec3.atCenterOf(pos));
 		if (searchLightLevel <= 0) {
 			return;
 		}

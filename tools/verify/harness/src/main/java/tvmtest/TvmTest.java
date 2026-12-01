@@ -99,6 +99,7 @@ public class TvmTest implements ModInitializer {
 		ServerTickEvents.END_SERVER_TICK.register(srv -> DestroyRideTest.tick());
 		ServerTickEvents.END_SERVER_TICK.register(srv -> TakeoffTest.tick());
 		ServerTickEvents.END_SERVER_TICK.register(srv -> FarVehicleTest.tick());
+		ServerTickEvents.END_SERVER_TICK.register(srv -> FxTest.sceneTick());
 		ServerTickEvents.END_SERVER_TICK.register(srv -> FarShotTest.tick());
 		ServerTickEvents.END_SERVER_TICK.register(srv -> AvoidTest.tick());
 		CommandRegistrationCallback.EVENT.register((dispatcher, access, env) -> dispatcher.register(
@@ -173,6 +174,12 @@ public class TvmTest implements ModInitializer {
 								.then(CommandManager.argument("severity", com.mojang.brigadier.arguments.IntegerArgumentType.integer(0, 3))
 								.executes(ctx -> { StatusTest.inflictOn(ctx.getSource().getWorld(), StringArgumentType.getString(ctx, "player"), StringArgumentType.getString(ctx, "type"),
 										com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "severity")); return 1; })))))
+						.then(CommandManager.literal("fxride").then(CommandManager.argument("player", StringArgumentType.word()).then(CommandManager.argument("vehicle", StringArgumentType.string())
+								.executes(ctx -> { FxTest.ride(this, ctx.getSource().getWorld(), StringArgumentType.getString(ctx, "player"), StringArgumentType.getString(ctx, "vehicle")); return 1; }))))
+						.then(CommandManager.literal("fxscene").then(CommandManager.argument("player", StringArgumentType.word()).then(CommandManager.argument("vehicle", StringArgumentType.string())
+								.executes(ctx -> { FxTest.scene(this, ctx.getSource().getWorld(), StringArgumentType.getString(ctx, "player"), StringArgumentType.getString(ctx, "vehicle")); return 1; }))))
+						.then(CommandManager.literal("fx").then(CommandManager.argument("vehicle", StringArgumentType.string()).then(CommandManager.argument("plain", StringArgumentType.string())
+								.executes(ctx -> { FxTest.run(this, ctx.getSource().getWorld(), StringArgumentType.getString(ctx, "vehicle"), StringArgumentType.getString(ctx, "plain")); return 1; }))))
 						.then(CommandManager.literal("handoff").then(CommandManager.argument("vehicle", StringArgumentType.string())
 								.executes(ctx -> { HandoffTest.run(this, ctx.getSource().getWorld(), StringArgumentType.getString(ctx, "vehicle")); return 1; })))
 						.then(CommandManager.literal("crash").then(CommandManager.argument("vehicle", StringArgumentType.string())

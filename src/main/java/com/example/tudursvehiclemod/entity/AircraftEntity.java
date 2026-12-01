@@ -637,7 +637,7 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 			double actualSpeed = currentVelocity.x * forwardX + currentVelocity.z * forwardZ;
 			this.cruiseSpeed = (float) actualSpeed;
 			float impliedThrottle;
-			if (this.tudursvehiclemod$isOutOfFuel()) {
+			if (this.tudursvehiclemod$isEngineStopped()) {
 				// Out of fuel means no engine power at all, regardless of whatever speed this aircraft happens to be gliding/falling at right now - the speed itself is preserved above (cruiseSpeed) so it still decelerates naturally via gravity/drag, but treating that speed as genuine throttle-driven propulsion (the un-gated case below) would keep the engine "pushing" at that same speed while it slowly decays, instead of having no thrust at all from the moment fuel actually ran out.
 				impliedThrottle = 0f;
 			} else {
@@ -645,7 +645,7 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 						* Mth.lerp(this.getLandingGearProgress(), GEAR_DEPLOYED_MAX_SPEED_MULTIPLIER, 1f);
 				// Per the same direct report as actualSpeed's own doc above: the lower clamp bound here used to be a hardcoded 0f, silently discarding a genuinely negative (reversing) actualSpeed down to 0 even after the sign fix above - this aircraft's own normal piloted throttle range already allows down to def.reverseThrottle() (see updateThrottle()'s own call site further up this same method), so the implied throttle derived here does too, for the same continuity reason cruiseSpeed itself is preserved rather than zeroed.
 				impliedThrottle = effectiveMaxSpeedNow > 0f
-						? Mth.clamp((float) (actualSpeed / effectiveMaxSpeedNow), def.reverseThrottle(), 1f)
+						? Mth.clamp((float) (actualSpeed / effectiveMaxSpeedNow), def.reverseThrottle(), this.tudursvehiclemod$capForwardThrottle(1f))
 						: 0f;
 			}
 			setThrottleDirect(impliedThrottle);
@@ -3556,6 +3556,44 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 	public void tick() {
 		super.tick();
 		this.tudursvehiclemod$updateBellyOffset();
+		if (this.level().isClientSide()) {
+			this.tudursvehiclemod$updateElevatorDeflection();
+		}
+	}
+
+	/** The smoothed pitch rate the elevators (asset.ElevatorParts) follow, degrees a tick, positive nose up: this tick's and the last. Client side only. */
+	private float elevatorPitchRate;
+	private float prevElevatorPitchRate;
+	/** The orientation at the last elevator update - the pitch rate is the turn since then about the aircraft's own lateral axis. */
+	private Quaternionf elevatorLastOrientation;
+
+	/** How quickly the elevators follow the pitching (fraction of the gap each tick) - quick, but smooth enough that a jittery pitch rate doesn't make them flutter. */
+	private static final float ELEVATOR_RESPONSE = 0.35f;
+
+	/** Client side, every tick, for an aircraft with elevators: they follow its pitch rate about its own lateral axis (so a banked pull is still a pull) - each by its own full_rate (asset.ElevatorPart) - level again once it stops pitching. Works for whoever flies it - the player, the autopilot, an addon - and on every client, from the orientation each one sees. */
+	private void tudursvehiclemod$updateElevatorDeflection() {
+		this.prevElevatorPitchRate = this.elevatorPitchRate;
+		if (com.example.tudursvehiclemod.asset.ElevatorParts.of(this.getVehicleDefinitionId()).isEmpty() || this.orientation == null) {
+			return;
+		}
+		if (this.elevatorLastOrientation == null) {
+			this.elevatorLastOrientation = new Quaternionf(this.orientation);
+			return;
+		}
+		// The turn this tick in the aircraft's own frame. About +X a positive angle is nose down (the same sense as the pitch angle), so the nose-up rate is its negative.
+		Quaternionf turn = new Quaternionf(this.elevatorLastOrientation).conjugate().mul(this.orientation);
+		this.elevatorLastOrientation.set(this.orientation);
+		float sign = turn.w < 0f ? -1f : 1f;
+		float noseUpDegrees = (float) -Math.toDegrees(2.0 * Math.asin(Mth.clamp(turn.x * sign, -1f, 1f)));
+		// Bounded at the aircraft's own top pitch rate, so a jump in orientation (a teleport, a correction from the server) doesn't throw them to the stops.
+		float limit = Math.max(0.5f, this.getPitchFollowRateDegrees());
+		float target = this.tudursvehiclemod$isDestroyed() ? this.elevatorPitchRate : Mth.clamp(noseUpDegrees, -limit, limit);
+		this.elevatorPitchRate += (target - this.elevatorPitchRate) * ELEVATOR_RESPONSE;
+	}
+
+	@Override
+	public float tudursvehiclemod$getElevatorPitchRate(float tickDelta) {
+		return this.prevElevatorPitchRate + (this.elevatorPitchRate - this.prevElevatorPitchRate) * tickDelta;
 	}
 
 	/** Every tick, on every side: the offset (see appliedBellyOffset) moves with the gear while bellyOffsetActive. The collision box keeps where it is while the aircraft rests on something - so the aircraft itself drops by the gear's height as it lands on its belly, and rises again as the repaired gear comes down - moved only by the side that moves the aircraft (the server, or the client of the player flying it; the others get the position from it), the others just rebuilding the box. Destroyed, the gear stays as it was, and so does the offset. */

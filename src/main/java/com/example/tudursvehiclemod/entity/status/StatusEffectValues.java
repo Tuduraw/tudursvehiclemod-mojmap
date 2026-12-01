@@ -30,8 +30,8 @@ public final class StatusEffectValues {
 	/** Flooding: health lost per second, as a fraction of max health. */
 	public double[] floodingDamagePerSecond = {0.0, 0.002, 0.006};
 
-	/** Engine failure: top speed multiplier (0: the engine has stopped - the lowest used is 0.05, as for the speed multiplier settings). */
-	public double[] engineSpeedMultiplier = {0.75, 0.45, 0.0};
+	/** Engine failure: the highest throttle left, as a fraction of full (0: the engine has stopped, as with an empty tank). A helicopter's or VTOL's lift too, where 0.5 holds a hover. A vehicle flying itself (an autopilot) has its top speed lowered by it instead (at least 0.05). */
+	public double[] engineMaxThrottle = {0.7, 0.5, 0.0};
 
 	/** Fuel leak: fuel lost per second, as a fraction of the vehicle's max fuel. */
 	public double[] fuelLeakPerSecond = {0.004, 0.012, 0.03};
@@ -79,7 +79,7 @@ public final class StatusEffectValues {
 		copy.fireDamagePerSecond = this.fireDamagePerSecond == null ? null : this.fireDamagePerSecond.clone();
 		copy.floodingSpeedMultiplier = this.floodingSpeedMultiplier == null ? null : this.floodingSpeedMultiplier.clone();
 		copy.floodingDamagePerSecond = this.floodingDamagePerSecond == null ? null : this.floodingDamagePerSecond.clone();
-		copy.engineSpeedMultiplier = this.engineSpeedMultiplier == null ? null : this.engineSpeedMultiplier.clone();
+		copy.engineMaxThrottle = this.engineMaxThrottle == null ? null : this.engineMaxThrottle.clone();
 		copy.fuelLeakPerSecond = this.fuelLeakPerSecond == null ? null : this.fuelLeakPerSecond.clone();
 		copy.repairItem = this.repairItem;
 		copy.repairItemCounts = this.repairItemCounts == null ? null : this.repairItemCounts.clone();

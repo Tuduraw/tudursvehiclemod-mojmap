@@ -119,7 +119,7 @@ public final class BellyLandingOffsets {
 			if (modelFile == null) {
 				LOGGER.warn("Could not find the model {} of {} - no belly landing offset worked out", def.model(), vehicleId);
 			} else {
-				computed = compute(modelFile, def, gearParts);
+				computed = compute(modelFile, def, gearParts, vehicleId);
 			}
 		}
 		write(recordFile, new Recorded(gearParts.isEmpty() ? "none" : "parts", model, gear, computed));
@@ -127,8 +127,9 @@ public final class BellyLandingOffsets {
 	}
 
 	/** The lowest point of the main body minus the lowest point of the landing gear parts in their down pose (0 when the gear isn't below the body, or either is missing from the model). Plain OBJ read (v/o/g/f, negative indices), group names as ObjModel takes them (the first word after o/g). */
-	static float compute(Path modelFile, VehicleDefinition def, List<TogglePart> gearParts) {
+	static float compute(Path modelFile, VehicleDefinition def, List<TogglePart> gearParts, Identifier vehicleId) {
 		Set<String> animated = animatedPartNames(def);
+		ElevatorParts.of(vehicleId).forEach(part -> animated.add(part.part()));
 		Map<String, TogglePart> gearByName = new HashMap<>();
 		for (TogglePart part : gearParts) {
 			gearByName.put(part.part(), part);

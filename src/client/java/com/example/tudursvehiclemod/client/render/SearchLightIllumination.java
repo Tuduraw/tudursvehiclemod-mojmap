@@ -34,6 +34,19 @@ public final class SearchLightIllumination {
 	/** Per the same requests as ActivePointLight's own doc - see tudursvehiclemod$refresh()'s own doc for how each of these is populated. */
 	private static volatile List<ActivePointLight> activePointLights = List.of();
 
+	/** Tracer rounds in flight (asset.WeaponEffects TracerBrightness): point lights for entities only (getEntityLightLevelAt()) - never terrain, which only takes light in when a chunk is rebuilt and would keep a passing round's light baked in. The nearest TRACER_LIGHT_MAX to the camera. */
+	private static volatile List<ActivePointLight> activeTracerLights = List.of();
+
+	/** A burning illumination round (asset.WeaponEffects Illumination*): a point light of its own radius with a gentler, quadratic falloff than ActivePointLight's - a flare is meant to light a wide area well, not just its own surroundings. brightness 0-1 (its IlluminationBrightness / 15, faded at the end of its burn). */
+	private record ActiveFlare(Vec3 position, double radius, float brightness) {}
+
+	private static volatile List<ActiveFlare> activeFlares = List.of();
+
+	/** At most this many tracer lights (the nearest to the camera) - every entity's lighting checks each one. */
+	private static final int TRACER_LIGHT_MAX = 24;
+
+
+
 
 	/** Rebuilds the snapshot of every search light currently lit, from every vehicle the client has loaded. Called once per client tick rather than per lighting query, because a single frame asks getLightLevelAt() for a very large number of positions (every rendered block face and entity) and re-deriving each beam's own world aim inside that loop would be pointless repeated work.
 	 *
@@ -43,6 +56,8 @@ public final class SearchLightIllumination {
 		if (client.level == null) {
 			activeCones = List.of();
 			activePointLights = List.of();
+			activeTracerLights = List.of();
+			activeFlares = List.of();
 			blockOverlays = java.util.Map.of();
 			return;
 		}
@@ -153,6 +168,54 @@ public final class SearchLightIllumination {
 				originChunks.add(new net.minecraft.world.level.ChunkPos(net.minecraft.core.BlockPos.containing(position)));
 			}
 		}
+		// Tracer rounds and burning illumination rounds (entity.projectile.VehicleProjectileEntity, asset.WeaponEffects).
+		List<ActivePointLight> tracerLights = null;
+		List<ActiveFlare> flares = null;
+		java.util.Set<Long> flareSections = new java.util.HashSet<>();
+		long flareSignature = 0;
+		Vec3 cameraPos = client.gameRenderer.getMainCamera().position();
+		for (var entity : client.level.entitiesForRendering()) {
+			if (!(entity instanceof com.example.tudursvehiclemod.entity.projectile.VehicleProjectileEntity round)) {
+				continue;
+			}
+			if (round.tudursvehiclemod$isIlluminating()) {
+				float brightness = round.tudursvehiclemod$getIlluminationLight() / 15f * round.tudursvehiclemod$getIlluminationStrength();
+				if (brightness <= 0f) {
+					continue;
+				}
+				Vec3 position = round.position().add(0, 0.25, 0);
+				double radius = round.tudursvehiclemod$getIlluminationRadius();
+				if (flares == null) {
+					flares = new ArrayList<>();
+				}
+				flares.add(new ActiveFlare(position, radius, brightness));
+				// Real terrain lighting, in either searchLightMode (WorldRendererLightmapMixin): the sections within its reach are rebuilt as it drifts (tudursvehiclemod$applyFlareChunkRebuild()).
+				flareSignature = flareSignature * 31 + net.minecraft.core.BlockPos.containing(position).asLong() * 16 + Math.round(brightness * 15);
+				int reach = (int) Math.ceil(radius);
+				for (int dx = -reach; dx <= reach + 15; dx += 16) {
+					for (int dy = -reach; dy <= reach + 15; dy += 16) {
+						for (int dz = -reach; dz <= reach + 15; dz += 16) {
+							flareSections.add(net.minecraft.core.SectionPos.of(net.minecraft.core.BlockPos.containing(
+									position.x + Math.min(dx, reach), position.y + Math.min(dy, reach), position.z + Math.min(dz, reach))).asLong());
+						}
+					}
+				}
+			} else if (round.tudursvehiclemod$getTracerColor() != 0 && round.tudursvehiclemod$getTracerLight() > 0) {
+				int light = round.tudursvehiclemod$getTracerLight();
+				if (tracerLights == null) {
+					tracerLights = new ArrayList<>();
+				}
+				tracerLights.add(new ActivePointLight(round.position(), 2.0 + light * 0.5, light / 15f));
+			}
+		}
+		if (tracerLights != null && tracerLights.size() > TRACER_LIGHT_MAX) {
+			tracerLights.sort(java.util.Comparator.comparingDouble(light -> light.position().distanceToSqr(cameraPos)));
+			tracerLights = new ArrayList<>(tracerLights.subList(0, TRACER_LIGHT_MAX));
+		}
+		activeTracerLights = tracerLights == null ? List.of() : tracerLights;
+		activeFlares = flares == null ? List.of() : flares;
+		tudursvehiclemod$applyFlareChunkRebuild(flareSections, flareSignature);
+
 		activeCones = cones == null ? List.of() : cones;
 		activePointLights = pointLights == null ? List.of() : pointLights;
 		// Only replaced on a recompute tick - see the recomputeOverlays doc above. On a skipped tick the previous map stays in place, which is the entire point: clearing it here would make the overlay flicker on and off at the interval rate instead of simply updating less often.
@@ -219,6 +282,50 @@ public final class SearchLightIllumination {
 			world.setSectionDirtyWithNeighbors(chunkPos.getMinBlockX(), world.getMinY(), chunkPos.getMinBlockZ());
 		}
 		tudursvehiclemod$previouslyTouchedOriginChunks = touchedChunks;
+	}
+
+	/** Rebuilds the sections burning flares light (asset.WeaponEffects), so the terrain takes their light in (WorldRendererLightmapMixin) - in either searchLightMode, since a flare lights a wide area that the "beam" mode's block overlays couldn't cover well. Only when something changed - a flare moved to another block, brightened or dimmed a level, appeared or went out - and at most every FLARE_REBUILD_INTERVAL_TICKS: a flare drifts down about a block a second, so this rebuilds about once a second while one burns. The sections lit last time and not now are rebuilt too, back to dark, as the beams' own are. */
+	private static void tudursvehiclemod$applyFlareChunkRebuild(java.util.Set<Long> sections, long signature) {
+		tudursvehiclemod$flareRebuildTickCounter++;
+		if (signature == tudursvehiclemod$lastFlareSignature && sections.equals(tudursvehiclemod$previousFlareSections)) {
+			return;
+		}
+		if (tudursvehiclemod$flareRebuildTickCounter < FLARE_REBUILD_INTERVAL_TICKS && !sections.isEmpty()) {
+			return;
+		}
+		var world = Minecraft.getInstance().level;
+		if (world == null) {
+			return;
+		}
+		java.util.Set<Long> toRebuild = new java.util.HashSet<>(sections);
+		toRebuild.addAll(tudursvehiclemod$previousFlareSections);
+		for (long section : toRebuild) {
+			net.minecraft.core.SectionPos pos = net.minecraft.core.SectionPos.of(section);
+			// Section coordinates (it marks that section and its neighbours).
+			world.setSectionDirtyWithNeighbors(pos.x(), pos.y(), pos.z());
+		}
+		tudursvehiclemod$previousFlareSections = sections;
+		tudursvehiclemod$lastFlareSignature = signature;
+		tudursvehiclemod$flareRebuildTickCounter = 0;
+	}
+
+	private static final int FLARE_REBUILD_INTERVAL_TICKS = 10;
+	private static int tudursvehiclemod$flareRebuildTickCounter;
+	private static long tudursvehiclemod$lastFlareSignature;
+	private static java.util.Set<Long> tudursvehiclemod$previousFlareSections = java.util.Set.of();
+
+	/** The burning flares' light alone (asset.WeaponEffects) - what the terrain takes in "beam" mode, where the search lights' cones don't light it (WorldRendererLightmapMixin). */
+	public static int getFlareLightLevelAt(Vec3 pos) {
+		int best = 0;
+		for (ActiveFlare flare : activeFlares) {
+			double distance = pos.distanceTo(flare.position());
+			if (distance > flare.radius()) {
+				continue;
+			}
+			double ratio = distance / flare.radius();
+			best = Math.max(best, Mth.clamp((int) Math.round(MAX_SEARCH_LIGHT_LEVEL * (1.0 - ratio * ratio) * flare.brightness()), 0, MAX_SEARCH_LIGHT_LEVEL));
+		}
+		return best;
 	}
 
 	/** What tudursvehiclemod$applyOriginChunkRebuild() touched on its own last actual run - see that method's own doc for why this is what lets a chunk an origin/nav point light has left un-light itself. Starts empty, matching tudursvehiclemod$previouslyTouchedChunks's own doc for the identical reason. */
@@ -466,13 +573,37 @@ public final class SearchLightIllumination {
 	 * Called from BOTH lighting mixins for every position they light, so the early-out on an empty list matters - a world with no lit search light pays only that one volatile read. Within a cone the value falls off with distance along the beam, so an illuminated surface fades out towards the beam's own end rather than cutting off at a hard edge.
 	 *
 	 * Deliberately returns the MAXIMUM across overlapping cones rather than summing them: block light in Minecraft is a 0-15 level, not an additive intensity, and vanilla itself resolves two nearby light sources by taking the brighter. Summing would let two weak beams crossing produce a brighter spot than either could alone, which no vanilla light does. */
+	/** getLightLevelAt() plus tracer rounds in flight - for entities, which are lit afresh every frame (EntityRendererLightMixin); terrain doesn't take tracers' light (see activeTracerLights). */
+	public static int getEntityLightLevelAt(Vec3 pos) {
+		int best = getLightLevelAt(pos);
+		for (ActivePointLight tracer : activeTracerLights) {
+			double distance = pos.distanceTo(tracer.position());
+			if (distance > tracer.radius()) {
+				continue;
+			}
+			double falloff = 1.0 - (distance / tracer.radius());
+			best = Math.max(best, Mth.clamp((int) Math.round(MAX_SEARCH_LIGHT_LEVEL * falloff * tracer.brightness()), 0, MAX_SEARCH_LIGHT_LEVEL));
+		}
+		return best;
+	}
+
 	public static int getLightLevelAt(Vec3 pos) {
 		List<ActiveCone> cones = activeCones;
 		List<ActivePointLight> pointLights = activePointLights;
-		if (cones.isEmpty() && pointLights.isEmpty()) {
+		List<ActiveFlare> flares = activeFlares;
+		if (cones.isEmpty() && pointLights.isEmpty() && flares.isEmpty()) {
 			return 0;
 		}
 		int best = 0;
+		for (ActiveFlare flare : flares) {
+			double distance = pos.distanceTo(flare.position());
+			if (distance > flare.radius()) {
+				continue;
+			}
+			double ratio = distance / flare.radius();
+			int level = Mth.clamp((int) Math.round(MAX_SEARCH_LIGHT_LEVEL * (1.0 - ratio * ratio) * flare.brightness()), 0, MAX_SEARCH_LIGHT_LEVEL);
+			best = Math.max(best, level);
+		}
 		for (ActivePointLight pointLight : pointLights) {
 			double distance = pos.distanceTo(pointLight.position());
 			if (distance > pointLight.radius()) {

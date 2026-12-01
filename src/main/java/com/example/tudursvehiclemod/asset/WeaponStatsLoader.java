@@ -740,7 +740,27 @@ public final class WeaponStatsLoader {
 				trajectoryParticle, trajectoryParticleStartTick, disableSmoke, muzzleFlash, muzzleFlashSmoke, cartridge,
 				recoil, recoilDurationTicks, recoilRecessionRateMultiplier, destruct,
 				cameraRotationSpeedPitch, fixCameraPitch, displayMortarDistance, casStrike, carrierAircraft, midget, usableWhileDiving,
-				fuelPerAmmo, customTypeId);
+				fuelPerAmmo, customTypeId, parseEffects(entries));
+	}
+
+	/** TracerRatio/TracerColor/TracerBrightness, IlluminationTime/IlluminationDuration/IlluminationFallSpeed/IlluminationColor/IlluminationBrightness/IlluminationRadius and StatusEffectChance - see WeaponEffects' own doc. */
+	private static WeaponEffects parseEffects(Map<String, String> entries) {
+		int tracerRatio = Math.max(0, Math.round(toFloat(entries.get("tracerratio"), 0f)));
+		int tracerColor = parseArgbColor(entries.get("tracercolor"), WeaponEffects.DEFAULT_TRACER_COLOR);
+		int tracerBrightness = Math.max(0, Math.min(15, Math.round(toFloat(entries.get("tracerbrightness"), WeaponEffects.DEFAULT_TRACER_BRIGHTNESS))));
+		String illuminationRaw = entries.get("illuminationtime");
+		int illuminationTicks = illuminationRaw == null ? -1 : Math.max(0, Math.round(toFloat(illuminationRaw, 0f)));
+		int illuminationDuration = Math.max(1, Math.round(toFloat(entries.get("illuminationduration"), WeaponEffects.DEFAULT_ILLUMINATION_DURATION_TICKS)));
+		float illuminationFallSpeed = Math.max(0f, toFloat(entries.get("illuminationfallspeed"), WeaponEffects.DEFAULT_ILLUMINATION_FALL_SPEED));
+		int illuminationColor = parseArgbColor(entries.get("illuminationcolor"), WeaponEffects.DEFAULT_ILLUMINATION_COLOR);
+		int illuminationBrightness = Math.max(0, Math.min(15, Math.round(toFloat(entries.get("illuminationbrightness"), WeaponEffects.DEFAULT_ILLUMINATION_BRIGHTNESS))));
+		float illuminationRadius = Math.max(1f, Math.min(WeaponEffects.MAX_ILLUMINATION_RADIUS, toFloat(entries.get("illuminationradius"), WeaponEffects.DEFAULT_ILLUMINATION_RADIUS)));
+		float statusEffectChance = toFloat(entries.get("statuseffectchance"), 1f);
+		if (!Float.isFinite(statusEffectChance) || statusEffectChance < 0f) {
+			statusEffectChance = 1f;
+		}
+		return new WeaponEffects(tracerRatio, tracerColor, tracerBrightness, illuminationTicks, illuminationDuration, illuminationFallSpeed,
+				illuminationColor, illuminationBrightness, illuminationRadius, statusEffectChance);
 	}
 
 	/** Clamps a 0-255 color channel value read as a plain float/int - out-of-range input (e.g. a typo'd 300) is clamped rather than silently wrapping/overflowing into a completely different color via a raw (byte) cast. */

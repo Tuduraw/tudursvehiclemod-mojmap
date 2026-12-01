@@ -434,7 +434,10 @@ public class VtolEntity extends AircraftEntity {
 			boolean pilotJumping = tudursvehiclemod$isPilotJumping(player);
 			float throttle = getThrottle();
 			// This vehicle's own vertical throttle logic (helicopter mode) never checked fuel at all, matching HelicopterEntity's own identical bug - letting it keep flying (or even climbing) with an empty tank. Out of fuel, throttle can only ever decrease (autorotation-style controlled descent), regardless of whatever the player is actually pressing.
-			if (this.tudursvehiclemod$isOutOfFuel()) {
+			// An engine failure limits the lift as it does any throttle (0.5 a hover) - down like an empty tank once the engine has stopped.
+			float verticalMax = this.tudursvehiclemod$getEngineThrottleCap();
+			float verticalBefore = throttle;
+			if (this.tudursvehiclemod$isEngineStopped()) {
 				throttle = Math.max(0f, throttle - VTOL_VERTICAL_THROTTLE_STEP);
 			} else if (pilotJumping && !this.isDescending()) {
 				throttle = Math.min(1f, throttle + VTOL_VERTICAL_THROTTLE_STEP);
@@ -444,6 +447,10 @@ public class VtolEntity extends AircraftEntity {
 				throttle = Math.max(verticalReturnTarget, throttle - verticalReturnStep);
 			} else if (throttle < verticalReturnTarget) {
 				throttle = Math.min(verticalReturnTarget, throttle + verticalReturnStep);
+			}
+			if (throttle > verticalMax) {
+				// Above what the damaged engine gives (just damaged while climbing): down towards it, however the controls are held.
+				throttle = Math.max(verticalMax, Math.min(throttle, verticalBefore) - VTOL_VERTICAL_THROTTLE_STEP);
 			}
 			setThrottleDirect(throttle);
 

@@ -115,7 +115,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 	/** Current internal fuel, out of getMaxFuel(). */
 	private static final EntityDataAccessor<Float> FUEL =
 			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.FLOAT);
-	/** Status effects (entity.status.VehicleStatusEffects), as the client needs them: severities and manual-repair flags packed (VehicleStatusEffects.severityFromBits()), the top speed multiplier they cause, those in the timed manual repair under way (a bit per StatusEffectType ordinal, 0: none) and how far that repair is (0-1). */
+	/** Status effects (entity.status.VehicleStatusEffects), as the client needs them: severities and manual-repair flags packed (VehicleStatusEffects.severityFromBits()), the top speed multiplier they cause, those in the timed manual repair under way (a bit per StatusEffectType ordinal, 0: none), how far that repair is (0-1), and the highest throttle an engine failure leaves (1: no limit, 0: the engine has stopped). */
 	private static final EntityDataAccessor<Integer> STATUS_BITS =
 			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.INT);
 	private static final EntityDataAccessor<Float> STATUS_SPEED =
@@ -123,6 +123,8 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 	private static final EntityDataAccessor<Integer> STATUS_REPAIR =
 			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.INT);
 	private static final EntityDataAccessor<Float> STATUS_REPAIR_PROGRESS =
+			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.FLOAT);
+	private static final EntityDataAccessor<Float> STATUS_ENGINE_THROTTLE =
 			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.FLOAT);
 	/** Selected weapon index, synced so AddPartWeaponBay's weapon_bay trigger opens for every nearby player, not just the selector. -1 = none selected. */
 	private static final EntityDataAccessor<Integer> SELECTED_WEAPON_INDEX =
@@ -244,6 +246,9 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 	/** Per-PartAnimation accumulated spin angle (degrees, unbounded. */
 	private final java.util.Map<String, Float> spinningPartsPhase = new java.util.HashMap<>();
 	private final java.util.Map<String, Float> prevSpinningPartsPhase = new java.util.HashMap<>();
+
+	/** Rounds each weapon (by weaponIndex) has fired, for its TracerRatio (asset.WeaponEffects) - not saved: a reloaded vehicle starts again with a tracer. */
+	private final java.util.Map<Integer, Integer> tudursvehiclemod$tracerShotCounts = new java.util.HashMap<>();
 
 	/** Which tick each weaponIndex last had a fire attempt recorded - used by tudursvehiclemod$isWeaponCurrentlyFiring() for AddPartRotWeapon's gatling-style spin. */
 	private final java.util.Map<Integer, Integer> lastFireAttemptTick = new java.util.HashMap<>();
@@ -461,7 +466,11 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		}
 		float current = this.entityData.get(THROTTLE);
 		float previous = current;
-		boolean outOfFuel = this.tudursvehiclemod$isOutOfFuel();
+		// An engine failure stops the engine (like an empty tank) or limits how far the throttle goes, either way (tudursvehiclemod$getEngineThrottleCap()).
+		boolean outOfFuel = this.tudursvehiclemod$isEngineStopped();
+		float engineCap = this.tudursvehiclemod$getEngineThrottleCap();
+		max = Math.min(max, engineCap);
+		min = Math.max(min, -engineCap);
 		boolean wingLocked = this.tudursvehiclemod$isWingLockedFolded();
 		// A destroyed vehicle's own throttle behaves exactly like being out of fuel - locked at 0%, never raisable again, regardless of actual fuel level.
 		boolean destroyed = this.tudursvehiclemod$isDestroyed();
@@ -474,6 +483,10 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 			current = Math.min(max, current + step);
 		} else if (throttleInput < 0) {
 			current = Math.max(min, current - step);
+		}
+		if (engineCap < 1f) {
+			// Already beyond what the damaged engine gives: down to it at once.
+			current = Mth.clamp(current, Math.min(min, 0f), Math.max(max, 0f));
 		}
 		// The hold should only ever trigger for a
 		// GENUINE sign reversal - i.e. the ramped value actually reaching
@@ -583,7 +596,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 	/** Bypasses the ramping in updateThrottle() and sets the tracked throttle value (used for the HUD) directly. */
 	protected void setThrottleDirect(float value) {
 		this.entityData.set(THROTTLE,
-				(this.tudursvehiclemod$isOutOfFuel() || this.tudursvehiclemod$isWingLockedFolded()) ? 0f : value);
+				(this.tudursvehiclemod$isEngineStopped() || this.tudursvehiclemod$isWingLockedFolded()) ? 0f : value);
 	}
 
 	/** A throttle-like value that ramps toward +1/-1 while the corresponding input is held, but automatically eases back toward 0 the instant NEITHER input is held. */
@@ -630,8 +643,8 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		if (turningInput == 0.0) {
 			return false;
 		}
-		// ALL vehicles should be completely unable to turn while out of fuel, regardless of pivot_turn_throttle's own configuration (including its own default of 0, which would otherwise mean "free to pivot-turn at any speed" even with a dead engine).
-		if (this.tudursvehiclemod$isOutOfFuel()) {
+		// ALL vehicles should be completely unable to turn while out of fuel (or with the engine stopped by an engine failure), regardless of pivot_turn_throttle's own configuration (including its own default of 0, which would otherwise mean "free to pivot-turn at any speed" even with a dead engine).
+		if (this.tudursvehiclemod$isEngineStopped()) {
 			return true;
 		}
 		if (def.pivotTurnThrottle() <= 0f) {
@@ -648,7 +661,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 			return throttleOutput;
 		}
 		// setThrottleDirect() below already zeroes the tracked/displayed throttle while out of fuel, but this method's own RETURN value (what the caller actually uses to drive movement) wasn't gated the same way - letting a fuel-empty vehicle creep slightly while turning left/right despite the HUD correctly showing 0 throttle the whole time.
-		if (this.tudursvehiclemod$isOutOfFuel() || this.tudursvehiclemod$isDestroyed()) {
+		if (this.tudursvehiclemod$isEngineStopped() || this.tudursvehiclemod$isDestroyed()) {
 			return throttleOutput;
 		}
 		double currentSpeedAbs = Math.abs(this.cruiseSpeed);
@@ -659,7 +672,9 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		float rawInputSign = Math.signum((float) this.getSyncedThrottleInput());
 		float direction = rawInputSign != 0f ? rawInputSign : (this.cruiseSpeed < 0f ? -1f : 1f);
 		// Caps at def.reverseThrottle() (which may be less in magnitude than -1.0) rather than always ramping toward full -1.0 reverse - otherwise a vehicle whose reverseThrottle cap can never actually reach pivotTurnThreshold would keep ramping throttle past its own configured reverse limit indefinitely.
-		float requiredThrottle = direction > 0 ? 1.0f : def.reverseThrottle();
+		// No further than an engine failure lets the throttle go.
+		float engineCap = this.tudursvehiclemod$getEngineThrottleCap();
+		float requiredThrottle = direction > 0 ? engineCap : Math.max(def.reverseThrottle(), -engineCap);
 		float currentPersisted = this.getThrottle();
 		float rampedTowardRequired = requiredThrottle > currentPersisted
 				? Math.min(requiredThrottle, currentPersisted + throttleStep)
@@ -1035,6 +1050,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		builder.define(STATUS_SPEED, 1.0f);
 		builder.define(STATUS_REPAIR, 0);
 		builder.define(STATUS_REPAIR_PROGRESS, 0f);
+		builder.define(STATUS_ENGINE_THROTTLE, 1f);
 		builder.define(SELECTED_WEAPON_INDEX, -1);
 		builder.define(CARRIER_LOCK_MODE_ACTIVE, false);
 		builder.define(HIGHLIGHT_ACTIVE, false);
@@ -1335,11 +1351,12 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 	}
 
 	/** VehicleStatusEffects' synced copy (see STATUS_BITS). */
-	public void tudursvehiclemod$setStatusSync(int bits, float speedMultiplier, int repairingBits, float repairProgress) {
+	public void tudursvehiclemod$setStatusSync(int bits, float speedMultiplier, int repairingBits, float repairProgress, float engineThrottleCap) {
 		this.entityData.set(STATUS_BITS, bits);
 		this.entityData.set(STATUS_SPEED, speedMultiplier);
 		this.entityData.set(STATUS_REPAIR, repairingBits);
 		this.entityData.set(STATUS_REPAIR_PROGRESS, repairProgress);
+		this.entityData.set(STATUS_ENGINE_THROTTLE, engineThrottleCap);
 	}
 
 	/** Severities and manual-repair flags (VehicleStatusEffects.severityFromBits() / needsManualRepairFromBits()). Either side. */
@@ -1352,10 +1369,37 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		return com.example.tudursvehiclemod.entity.status.VehicleStatusEffects.severityFromBits(this.entityData.get(STATUS_BITS), type);
 	}
 
-	/** Top speed multiplier from status effects (1: none). Either side - entity.VehicleSpeedScaling.multiplier() applies it. */
+	/** Top speed multiplier from status effects (1: none). Either side - entity.VehicleSpeedScaling.multiplier() applies it. An engine failure limits the throttle instead (tudursvehiclemod$getEngineThrottleCap()) - except for a vehicle flying itself (an autopilot, an addon's own flight, nobody aboard), which drives its speed directly rather than through the throttle: there it lowers the top speed by the same fraction. */
 	public float tudursvehiclemod$getStatusSpeedMultiplier() {
 		float multiplier = this.entityData.get(STATUS_SPEED);
-		return Float.isFinite(multiplier) && multiplier > 0f ? Math.min(1f, multiplier) : 1f;
+		multiplier = Float.isFinite(multiplier) && multiplier > 0f ? Math.min(1f, multiplier) : 1f;
+		float engineCap = this.tudursvehiclemod$getEngineThrottleCap();
+		if (engineCap < 1f && !this.tudursvehiclemod$isThrottleDriven()) {
+			multiplier *= Math.max(com.example.tudursvehiclemod.entity.VehicleSpeedScaling.MIN, engineCap);
+		}
+		return multiplier;
+	}
+
+	/** The highest throttle an engine failure leaves (StatusEffectValues.engineMaxThrottle, by its severity): 1 without one, 0 once the engine has stopped (tudursvehiclemod$isEngineStopped()). A fraction of full power - a helicopter's or VTOL's lift included, where 0.5 holds a hover (HelicopterEntity, VtolEntity). Either side, from the synced copy. */
+	public float tudursvehiclemod$getEngineThrottleCap() {
+		float cap = this.entityData.get(STATUS_ENGINE_THROTTLE);
+		return Float.isFinite(cap) ? Mth.clamp(cap, 0f, 1f) : 1f;
+	}
+
+	/** True when the engine gives no power at all: out of fuel, or stopped by an engine failure (tudursvehiclemod$getEngineThrottleCap() 0). Everything that stops moving for an empty tank stops for this too. */
+	public boolean tudursvehiclemod$isEngineStopped() {
+		return this.tudursvehiclemod$isOutOfFuel() || this.tudursvehiclemod$getEngineThrottleCap() <= 0f;
+	}
+
+	/** Whether the vehicle's speed comes from its throttle (a player at the controls, or a ground route steering through the same inputs), so an engine failure limits that throttle (tudursvehiclemod$getEngineThrottleCap()) - otherwise it lowers the top speed instead (tudursvehiclemod$getStatusSpeedMultiplier()). */
+	protected boolean tudursvehiclemod$isThrottleDriven() {
+		return this.externalMotionController == null
+				&& (this.getControllingPassenger() instanceof Player || this.tudursvehiclemod$isFollowingGroundRoute());
+	}
+
+	/** max limited to the engine failure's cap (tudursvehiclemod$getEngineThrottleCap()), for a throttle running 0 to max. */
+	protected float tudursvehiclemod$capForwardThrottle(float max) {
+		return Math.min(max, this.tudursvehiclemod$getEngineThrottleCap());
 	}
 
 	/** The status effects in the timed manual repair under way, a bit per StatusEffectType ordinal (0: none - VehicleStatusEffects.isRepairingFromBits()). Either side. */
@@ -5011,7 +5055,10 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 			this.tudursvehiclemod$onDestroyed(world);
 			this.tudursvehiclemod$onDestroyedBy(world, -newHealth);
 		} else if (com.example.tudursvehiclemod.entity.status.VehicleStatusEffects.isHit(source, this.pendingImpactPoint != null)) {
-			status.onHit(world, reduced);
+			// The weapon's own StatusEffectChance: its round, or its round's explosion (whose direct entity is the round).
+			float weaponChance = source != null && source.getDirectEntity() instanceof com.example.tudursvehiclemod.entity.projectile.VehicleProjectileEntity round
+					? round.tudursvehiclemod$getStatusEffectChance() : 1f;
+			status.onHit(world, reduced, weaponChance);
 		}
 		return true;
 	}
@@ -6059,6 +6106,22 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 	}
 
 	/** SteeringWheelPart's own rotation, proportional to the smoothed/interpolated steering fraction up to maxAngle - unlike WheelPart, this IS the entire rotation (no separate spin stage). */
+	/** The pitch rate the elevators (asset.ElevatorParts) follow, degrees a tick (positive: nose up), at tickDelta - client side, for rendering. 0 here; AircraftEntity follows its pitching. */
+	public float tudursvehiclemod$getElevatorPitchRate(float tickDelta) {
+		return 0f;
+	}
+
+	/** An elevator's rotation about its own pivot (asset.ElevatorPart): in proportion to the pitch rate up to its fullRate, maxAngle from there on. */
+	public Quaternionf tudursvehiclemod$getElevatorRotation(com.example.tudursvehiclemod.asset.ElevatorPart elevator, float tickDelta) {
+		float deflection = Mth.clamp(this.tudursvehiclemod$getElevatorPitchRate(tickDelta) / Math.max(0.01f, elevator.fullRate()), -1f, 1f);
+		float angleDeg = deflection * elevator.maxAngle();
+		if (angleDeg == 0f || (elevator.axisX() == 0.0 && elevator.axisY() == 0.0 && elevator.axisZ() == 0.0)) {
+			return new Quaternionf();
+		}
+		return new Quaternionf().rotateAxis((float) Math.toRadians(angleDeg),
+				(float) elevator.axisX(), (float) elevator.axisY(), (float) elevator.axisZ());
+	}
+
 	public Quaternionf tudursvehiclemod$getSteeringWheelRotation(com.example.tudursvehiclemod.asset.SteeringWheelPart steeringWheelPart, float tickDelta) {
 		float fraction = this.prevSmoothedSteeringFraction + (this.smoothedSteeringFraction - this.prevSmoothedSteeringFraction) * tickDelta;
 		float angleDeg = fraction * steeringWheelPart.maxAngle();
@@ -6540,6 +6603,12 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 				this.level(), shooter, projectileItem.getDefaultInstance(),
 				com.example.tudursvehiclemod.asset.WeaponStatsLoader.get(weapon.weaponName()), this.weaponMode[weaponIndex]);
 		projectile.tudursvehiclemod$setFiringVehicle(this);
+		// TracerRatio: the first of every n rounds this weapon fires is a tracer (asset.WeaponEffects).
+		com.example.tudursvehiclemod.asset.WeaponEffects effects = com.example.tudursvehiclemod.asset.WeaponStatsLoader.get(weapon.weaponName()).effects();
+		if (effects.hasTracers()) {
+			int shot = this.tudursvehiclemod$tracerShotCounts.merge(weaponIndex, 1, Integer::sum) - 1;
+			projectile.tudursvehiclemod$setTracer(effects.isTracerShot(shot), effects.tracerColor(), effects.tracerBrightness());
+		}
 
 		// Cycle through this weapon's own firing positions, one per shot (wrapping back to the first after the last).
 		WeaponSpawnInfo spawnInfo = tudursvehiclemod$computeWeaponSpawnPos(def, weapon, weaponIndex);

@@ -609,7 +609,7 @@ The settings for status effects from hits (README "Status effects"). The server 
     "fireDamagePerSecond": [0.003, 0.008, 0.015],
     "floodingSpeedMultiplier": [0.85, 0.6, 0.35],
     "floodingDamagePerSecond": [0.0, 0.002, 0.006],
-    "engineSpeedMultiplier": [0.75, 0.45, 0.0],
+    "engineMaxThrottle": [0.7, 0.5, 0.0],
     "fuelLeakPerSecond": [0.004, 0.012, 0.03],
     "repairItem": "minecraft:iron_ingot",
     "repairItemCounts": [1, 2, 3]
@@ -644,13 +644,14 @@ Every array is `[light, serious, critical]`.
 | `fireDamagePerSecond` | [0.003, 0.008, 0.015] | Fire: damage every second (a fraction of max health) |
 | `floodingSpeedMultiplier` | [0.85, 0.6, 0.35] | Flooding: top speed multiplier |
 | `floodingDamagePerSecond` | [0.0, 0.002, 0.006] | Flooding: damage every second (a fraction of max health) |
-| `engineSpeedMultiplier` | [0.75, 0.45, 0.0] | Engine failure: top speed multiplier (0: the engine stops; the lowest actually used is 0.05) |
+| `engineMaxThrottle` | [0.7, 0.5, 0.0] | Engine failure: the maximum throttle (0-1; 0: the engine stops - no movement, as with an empty tank). For a helicopter or a hovering VTOL it caps the lift, where 0.5 only holds a hover. A vehicle flying itself (an autopilot, nobody aboard) takes it as a top speed multiplier instead (at least 0.05) |
 | `fuelLeakPerSecond` | [0.004, 0.012, 0.03] | Fuel leak: fuel lost every second (a fraction of max fuel) |
 | `repairItem` | `"minecraft:iron_ingot"` | The item manual repairs use up. Not used up in creative mode. An empty id (`""`): no item needed |
 | `repairItemCounts` | [1, 2, 3] | How many `repairItem` a manual repair of one status effect uses up, by its severity (0: none). Several together use up the sum; with too few, those with the most auto-repair time left are repaired first, as many as the items cover |
 
-- The flooding and engine failure speed multipliers multiply together, and on top of the vehicle speed multiplier.
-- An item that isn't written gets its default (Normal). When an array is too short, the missing severity reads as 0 for chances, damage, fuel leak and manual repair seconds, 1 for speed and damage-taken multipliers, -1 (never) for auto repair, and 1 for the repair item count.
+- The flooding speed multiplier applies on top of the vehicle speed multiplier (for a vehicle flying itself, multiplied by the engine failure's `engineMaxThrottle` too).
+- The old `engineSpeedMultiplier` (engine failure as a top speed multiplier) is no longer used: left in the file it is ignored, and without `engineMaxThrottle` the default applies.
+- An item that isn't written gets its default (Normal). When an array is too short, the missing severity reads as 0 for chances, damage, fuel leak and manual repair seconds, 1 for speed and damage-taken multipliers and the maximum throttle, -1 (never) for auto repair, and 1 for the repair item count.
 - A hand edit of the file takes effect on a server restart, like the other server settings. Changing the difficulty on the server settings screen takes effect at once.
 
 ### A world's own settings

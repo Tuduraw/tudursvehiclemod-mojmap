@@ -176,6 +176,18 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 			state.trackRollerPartRotation = java.util.Map.of();
 		}
 
+		// Elevators (asset.ElevatorParts - kept beside the definition rather than in it).
+		state.elevatorParts = com.example.tudursvehiclemod.asset.ElevatorParts.of(entity.getVehicleDefinitionId());
+		if (!state.elevatorParts.isEmpty()) {
+			java.util.Map<String, org.joml.Quaternionf> elevatorRotation = new java.util.HashMap<>();
+			for (var elevator : state.elevatorParts) {
+				elevatorRotation.put(elevator.part(), entity.tudursvehiclemod$getElevatorRotation(elevator, tickProgress));
+			}
+			state.elevatorPartRotation = elevatorRotation;
+		} else {
+			state.elevatorPartRotation = java.util.Map.of();
+		}
+
 		state.steeringWheelParts = def.steeringWheelParts();
 		if (!def.steeringWheelParts().isEmpty()) {
 			java.util.Map<String, org.joml.Quaternionf> steeringWheelRotation = new java.util.HashMap<>();
@@ -478,6 +490,21 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 				matrices.popPose();
 			}
 
+			// Elevators (asset.ElevatorPart) - tilted about their own pivot with the pitching.
+			for (var elevator : state.elevatorParts) {
+				ObjModel.Triangles partTriangles = model.getGroup(elevator.part());
+				if (partTriangles.isEmpty()) {
+					continue;
+				}
+				matrices.pushPose();
+				org.joml.Quaternionf rotation = state.elevatorPartRotation.getOrDefault(elevator.part(), new org.joml.Quaternionf());
+				matrices.translate(elevator.pivotX(), elevator.pivotY(), elevator.pivotZ());
+				matrices.mulPose(rotation);
+				matrices.translate(-elevator.pivotX(), -elevator.pivotY(), -elevator.pivotZ());
+				renderTriangles(queue, matrices, layer, partTriangles, light, tintColor);
+				matrices.popPose();
+			}
+
 			// AddCrawlerTrack (see CrawlerTrackPart's own doc) - a single link model repeated around a closed-loop path.
 			for (var track : state.crawlerTracks) {
 				ObjModel.Triangles partTriangles = model.getGroup(track.part());
@@ -604,6 +631,9 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 				names.add(part.part());
 			}
 			for (var part : state.vtolRotorParts) {
+				names.add(part.part());
+			}
+			for (var part : state.elevatorParts) {
 				names.add(part.part());
 			}
 			return names;

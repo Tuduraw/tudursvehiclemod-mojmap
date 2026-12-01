@@ -33,12 +33,18 @@ public class VehicleDefinitionReloadListener implements SimpleSynchronousResourc
 	private Map<Identifier, java.util.List<DamageZone>> zones = new HashMap<>();
 	/** The belly landing offsets read during the current reload (BellyLandingOffsets), by vehicle id. */
 	private Map<Identifier, Float> bellyOffsets = BellyLandingOffsets.newMap();
+	/** The status effect chance multipliers read during the current reload (StatusEffectChances), by vehicle id. */
+	private Map<Identifier, Float> statusChances = StatusEffectChances.newMap();
+	/** The elevators read during the current reload (ElevatorParts), by vehicle id. */
+	private Map<Identifier, java.util.List<ElevatorPart>> elevators = ElevatorParts.newMap();
 
 	@Override
 	public void onResourceManagerReload(ResourceManager manager) {
 		Map<Identifier, VehicleDefinition> loaded = new HashMap<>();
 		this.zones = new HashMap<>();
 		this.bellyOffsets = BellyLandingOffsets.newMap();
+		this.statusChances = StatusEffectChances.newMap();
+		this.elevators = ElevatorParts.newMap();
 
 		for (Map.Entry<Identifier, Resource> entry :
 				manager.listResources(DIRECTORY, id -> id.getPath().endsWith(SUFFIX)).entrySet()) {
@@ -58,6 +64,8 @@ public class VehicleDefinitionReloadListener implements SimpleSynchronousResourc
 							loaded.put(vehicleId, def);
 							readDamageZones(vehicleId, json, this.zones);
 							BellyLandingOffsets.read(vehicleId, json, this.bellyOffsets);
+							StatusEffectChances.read(vehicleId, json, this.statusChances);
+							ElevatorParts.read(vehicleId, json, this.elevators);
 						});
 			} catch (Exception e) {
 				LOGGER.error("Failed to read vehicle definition {}", vehicleId, e);
@@ -71,6 +79,8 @@ public class VehicleDefinitionReloadListener implements SimpleSynchronousResourc
 
 		// The vehicle files' own belly landing offsets first: VehicleRegistry.setAll() works out the rest from them.
 		BellyLandingOffsets.setExplicit(this.bellyOffsets);
+		StatusEffectChances.setAll(this.statusChances);
+		ElevatorParts.setAll(this.elevators);
 		VehicleRegistry.setAll(loaded);
 		DamageZone.setAll(this.zones);
 		LOGGER.info("Loaded {} vehicle definition(s) ({} from tudursvehiclemod-addons/, {} addon pack(s) found)",
@@ -89,7 +99,7 @@ public class VehicleDefinitionReloadListener implements SimpleSynchronousResourc
 		for (var mod : net.fabricmc.loader.api.FabricLoader.getInstance().getAllMods()) {
 			for (Path modRoot : mod.getRootPaths()) {
 				for (Path namespaceDir : AddonPaths.listSubdirectories(modRoot.resolve("data"))) {
-					loadVehiclesDir(namespaceDir.getFileName().toString(), namespaceDir.resolve(DIRECTORY), loaded, listener.zones, listener.bellyOffsets);
+					loadVehiclesDir(namespaceDir.getFileName().toString(), namespaceDir.resolve(DIRECTORY), loaded, listener.zones, listener.bellyOffsets, listener.statusChances, listener.elevators);
 				}
 			}
 		}
@@ -98,11 +108,13 @@ public class VehicleDefinitionReloadListener implements SimpleSynchronousResourc
 		DamageZone.setAll(listener.zones);
 		// Before the caller's VehicleRegistry.setAll(), which works out the rest from them.
 		BellyLandingOffsets.setExplicit(listener.bellyOffsets);
+		StatusEffectChances.setAll(listener.statusChances);
+		ElevatorParts.setAll(listener.elevators);
 		return loaded;
 	}
 
 	/** Reads data/&lt;namespace&gt;/vehicles/**.json from a plain directory (a mod root or an addon folder). Never throws. */
-	private static void loadVehiclesDir(String namespace, Path vehiclesDir, Map<Identifier, VehicleDefinition> loaded, Map<Identifier, java.util.List<DamageZone>> zones, Map<Identifier, Float> bellyOffsets) {
+	private static void loadVehiclesDir(String namespace, Path vehiclesDir, Map<Identifier, VehicleDefinition> loaded, Map<Identifier, java.util.List<DamageZone>> zones, Map<Identifier, Float> bellyOffsets, Map<Identifier, Float> statusChances, Map<Identifier, java.util.List<ElevatorPart>> elevators) {
 		if (!Files.isDirectory(vehiclesDir)) {
 			return;
 		}
@@ -119,6 +131,8 @@ public class VehicleDefinitionReloadListener implements SimpleSynchronousResourc
 								loaded.put(vehicleId, def);
 								readDamageZones(vehicleId, json, zones);
 								BellyLandingOffsets.read(vehicleId, json, bellyOffsets);
+								StatusEffectChances.read(vehicleId, json, statusChances);
+								ElevatorParts.read(vehicleId, json, elevators);
 							});
 				} catch (Exception e) {
 					LOGGER.error("Failed to read vehicle definition {}", jsonFile, e);
@@ -166,6 +180,8 @@ public class VehicleDefinitionReloadListener implements SimpleSynchronousResourc
 										loaded.put(vehicleId, def);
 										readDamageZones(vehicleId, json, this.zones);
 										BellyLandingOffsets.read(vehicleId, json, this.bellyOffsets);
+							StatusEffectChances.read(vehicleId, json, this.statusChances);
+							ElevatorParts.read(vehicleId, json, this.elevators);
 									});
 						} catch (Exception e) {
 							LOGGER.error("Failed to read addon vehicle definition {}", jsonFile, e);

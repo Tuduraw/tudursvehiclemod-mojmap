@@ -279,7 +279,7 @@ public class CarEntity extends AbstractVehicleEntity {
 			boolean pivotTurnRestricted = def.pivotTurnThrottle() > 0f && sidewaysInput != 0.0
 					&& currentSpeedAbs < pivotTurnThreshold;
 			double effectiveThrottleInput = throttleOutput;
-			if (pivotTurnRestricted && !this.tudursvehiclemod$isOutOfFuel() && !this.tudursvehiclemod$isDestroyed()) {
+			if (pivotTurnRestricted && !this.tudursvehiclemod$isEngineStopped() && !this.tudursvehiclemod$isDestroyed()) {
 				// Even after accounting for both the
 				// turn-speed penalty AND the uphill penalty in an
 				// analytically "exact" required-throttle calculation (see
@@ -316,7 +316,8 @@ public class CarEntity extends AbstractVehicleEntity {
 				float rawInputSign = Math.signum((float) this.getSyncedThrottleInput());
 				float direction = rawInputSign != 0f ? rawInputSign
 						: (this.cruiseSpeed < 0f ? -1f : 1f);
-				float requiredThrottle = direction;
+				// No further than an engine failure lets the throttle go.
+				float requiredThrottle = direction > 0 ? this.tudursvehiclemod$getEngineThrottleCap() : Math.max(direction, -this.tudursvehiclemod$getEngineThrottleCap());
 
 				float step = 0.03f * def.throttleUpDown().orElse(1.0f);
 				float currentPersisted = this.getThrottle();
@@ -395,7 +396,7 @@ public class CarEntity extends AbstractVehicleEntity {
 			// updateVehicleMovement() already does this in the correct
 			// order (yaw, then approachThrottledVelocity) - this matches
 			// that.
-			if (!pivotTurnRestricted && !this.tudursvehiclemod$isOutOfFuel() && !this.tudursvehiclemod$isDestroyed()) {
+			if (!pivotTurnRestricted && !this.tudursvehiclemod$isEngineStopped() && !this.tudursvehiclemod$isDestroyed()) {
 				float targetTurnRate = (float) sidewaysInput * this.tudursvehiclemod$getEffectiveTurnSpeed();
 				// A real vehicle steers about its own front wheels, so backing up with the wheel held right swings the BODY left - the yaw response genuinely inverts with travel direction. This was previously applied identically regardless of which way the vehicle was actually moving, which is exactly what reads as inverted controls in reverse.
 				//

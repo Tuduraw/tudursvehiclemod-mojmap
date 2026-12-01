@@ -23,7 +23,8 @@ public class EntityRendererLightMixin {
 	private void tudursvehiclemod$brightenInsideSearchLight(Entity entity, BlockPos pos,
 			CallbackInfoReturnable<Integer> cir) {
 		// Queried at the entity's own actual position rather than the BlockPos it was given, so a beam's own cone edge cuts across entities at the same place it cuts across the world instead of snapping to block boundaries.
-		int searchLightLevel = SearchLightIllumination.getLightLevelAt(entity.position());
+		// getEntityLightLevelAt(): the search lights and flares as for terrain, plus passing tracer rounds - entities only, since a chunk rebuilt while one flew by would keep its light.
+		int searchLightLevel = SearchLightIllumination.getEntityLightLevelAt(entity.position());
 		if (searchLightLevel > cir.getReturnValueI()) {
 			cir.setReturnValue(searchLightLevel);
 		}

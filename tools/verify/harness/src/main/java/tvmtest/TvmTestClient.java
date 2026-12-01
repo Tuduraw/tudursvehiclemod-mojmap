@@ -23,6 +23,10 @@ public class TvmTestClient implements ClientModInitializer {
 			ClientTickEvents.END_CLIENT_TICK.register(this::statusCheckTick);
 			return;
 		}
+		if (System.getProperty("tvmtest.fxscene") != null) {
+			ClientTickEvents.END_CLIENT_TICK.register(this::fxSceneTick);
+			return;
+		}
 		if (System.getProperty("tvmtest.seatcheck") != null) {
 			ClientTickEvents.END_CLIENT_TICK.register(this::seatCheckTick);
 			return;
@@ -43,6 +47,89 @@ public class TvmTestClient implements ClientModInitializer {
 			return;
 		}
 		ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+	}
+
+	// ------------------------------------------------------------------ tracers, flares, elevators
+	// -Dtvmtest.fxscene=<searchLightMode>: hides the HUD, sets searchLightMode (beam / dynamic_light); once a vehicle is near, every 20 ticks logs the tracers and flares it can see and the nearest aircraft's elevator deflection ("FXSCENE"), screenshots at fx-<tick>.png at 60, 100, 140, 230, 300 and 420 ticks after that; quits at 520. /tvmtest fxscene on the server sets the scene.
+	int fxTicks = -1;
+
+	void fxSceneTick(MinecraftClient client) {
+		if (client.world == null || client.player == null) {
+			return;
+		}
+		if ("ride".equals(System.getProperty("tvmtest.fxscene"))) {
+			fxRideTick(client);
+			return;
+		}
+		if (fxTicks < 0) {
+			boolean near = false;
+			for (var e : client.world.getEntities()) {
+				if (e instanceof com.example.tudursvehiclemod.entity.AircraftEntity && e.distanceTo(client.player) < 60) {
+					near = true;
+				}
+			}
+			if (!near) {
+				return;
+			}
+			fxTicks = 0;
+			com.example.tudursvehiclemod.client.VehicleModClient.getConfig().searchLightMode = System.getProperty("tvmtest.fxscene");
+			client.options.hudHidden = true;
+		}
+		fxTicks++;
+		if (fxTicks % 20 == 0) {
+			int tracers = 0;
+			int flares = 0;
+			float deflection = 0f;
+			for (var e : client.world.getEntities()) {
+				if (e instanceof com.example.tudursvehiclemod.entity.projectile.VehicleProjectileEntity round) {
+					if (round.tudursvehiclemod$isIlluminating()) {
+						flares++;
+					} else if (round.tudursvehiclemod$getTracerColor() != 0) {
+						tracers++;
+					}
+				}
+				if (e instanceof com.example.tudursvehiclemod.entity.AircraftEntity a) {
+					deflection = a.tudursvehiclemod$getElevatorPitchRate(1f);
+				}
+			}
+			TvmTest.LOG.info("[tvmtest] FXSCENE t={} tracers={} flares={} elevatorPitchRate={} light@ground={}", fxTicks, tracers, flares, Math.round(deflection * 100) / 100.0,
+					com.example.tudursvehiclemod.client.render.SearchLightIllumination.getLightLevelAt(new net.minecraft.util.math.Vec3d(3600.5, TvmTest.GROUND_Y + 0.5, 3320.5)));
+		}
+		if (fxTicks == 60 || fxTicks == 100 || fxTicks == 140 || fxTicks == 230 || fxTicks == 300 || fxTicks == 420 || fxTicks == 430 || fxTicks == 440 || fxTicks == 450) {
+			String name = "fx-" + System.getProperty("tvmtest.fxscene") + "-" + fxTicks + ".png";
+			net.minecraft.client.util.ScreenshotRecorder.saveScreenshot(client.runDirectory, name, client.getFramebuffer(), 1, text -> TvmTest.LOG.info("[tvmtest] FXSCENE screenshot {}", name));
+		}
+		if (fxTicks >= 520) {
+			client.scheduleStop();
+		}
+	}
+
+	/** -Dtvmtest.fxscene=ride: once riding an aircraft (/tvmtest fxride), third person from behind, pitching it 20 degrees either way every 40 ticks; logs the elevators' pitch rate every 5 ticks and takes fx-ride-<tick>.png at the input's extremes; quits at 120. */
+	void fxRideTick(MinecraftClient client) {
+		if (!(client.player.getVehicle() instanceof com.example.tudursvehiclemod.entity.AircraftEntity a)) {
+			return;
+		}
+		fxTicks = Math.max(0, fxTicks) + 1;
+		if (fxTicks == 1) {
+			// From the front, looking back over the aircraft at its tail.
+			client.options.setPerspective(net.minecraft.client.option.Perspective.THIRD_PERSON_FRONT);
+			client.options.hudHidden = true;
+		}
+		float input = (float) (4.0 * Math.sin(fxTicks * 2 * Math.PI / 40.0));
+		// The pilot's client moves the aircraft: its pitch swung directly (20 degrees either way every 40 ticks), as a pilot pulling and pushing would.
+		a.setPitch((float) (-20.0 * Math.sin(fxTicks * 2 * Math.PI / 40.0)));
+
+		if (fxTicks % 5 == 0) {
+			TvmTest.LOG.info("[tvmtest] FXRIDE t={} input={} elevatorPitchRate={} pitch={}", fxTicks, Math.round(input * 100) / 100.0,
+					Math.round(a.tudursvehiclemod$getElevatorPitchRate(1f) * 100) / 100.0, Math.round(a.getPitch()));
+		}
+		if (fxTicks == 20 || fxTicks == 30 || fxTicks == 40 || fxTicks == 50) {
+			String name = "fx-ride-" + fxTicks + ".png";
+			net.minecraft.client.util.ScreenshotRecorder.saveScreenshot(client.runDirectory, name, client.getFramebuffer(), 1, text -> TvmTest.LOG.info("[tvmtest] FXRIDE screenshot {}", name));
+		}
+		if (fxTicks >= 120) {
+			client.scheduleStop();
+		}
 	}
 
 	// ------------------------------------------------------------------ status effects
@@ -67,7 +154,7 @@ public class TvmTestClient implements ClientModInitializer {
 			for (var type : com.example.tudursvehiclemod.entity.status.StatusEffectType.values()) {
 				sb.append(type.id).append('=').append(vars.get("status_" + type.id).intValue()).append(vars.get("status_" + type.id + "_manual") > 0 ? "M" : "").append(' ');
 			}
-			TvmTest.LOG.info("[tvmtest] STATUSCHECK t={} {}max={} speedMul={} repairing={} progress={} pos={}{}", statusTicks, sb, vars.get("status_max").intValue(),
+			TvmTest.LOG.info("[tvmtest] STATUSCHECK t={} throttle=" + r(v.getThrottle()) + " engineCap=" + r(v.tudursvehiclemod$getEngineThrottleCap()) + " {}max={} speedMul={} repairing={} progress={} pos={}{}", statusTicks, sb, vars.get("status_max").intValue(),
 					r(v.tudursvehiclemod$getStatusSpeedMultiplier()), Integer.toBinaryString(v.tudursvehiclemod$getStatusRepairingBits()), r(v.tudursvehiclemod$getStatusRepairProgress()), v.getBlockPos().toShortString(),
 					v instanceof com.example.tudursvehiclemod.entity.AircraftEntity aircraft
 							? " crash=" + aircraft.tudursvehiclemod$getCrashPattern() + " destroyed=" + aircraft.tudursvehiclemod$isDestroyed() + " ypr=" + r(aircraft.getYaw()) + "/" + r(aircraft.getPitch()) + "/" + r(aircraft.getRoll()) + " vy=" + r(aircraft.getVelocity().y) + " y=" + r(aircraft.getY()) + " boxY=" + r(aircraft.getBoundingBox().minY) + " bellyOffset=" + r(aircraft.tudursvehiclemod$getAppliedBellyOffset())

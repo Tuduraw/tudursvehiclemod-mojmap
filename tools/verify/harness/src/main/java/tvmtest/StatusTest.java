@@ -109,25 +109,54 @@ final class StatusTest {
 				TvmTest.LOG.info("[tvmtest] STATUS damagex sev{} lost={} expected={}", s, r(before - v.getHealth()),
 						r(Math.min(10 * armor, v.getDefinition().armorMaxDamage()) * (s == 0 ? 1.0 : values.damageTakenMultiplier[s - 1])));
 			}
-			// Speed.
+			// Engine failure: a pilot holding full throttle (and climb, for a helicopter/VTOL's lift) gets no further than engineMaxThrottle - 0 the engine stopped - with the top speed as it was; nobody aboard (a vehicle flying itself), the top speed is lowered by it instead.
 			v.discard();
 			v = fresh(t, world, id);
+			TvmTest.fillFuel(v);
 			step(v);
 			float baseSpeed = v.tudursvehiclemod$getEffectiveMaxSpeed();
+			RidingFakePlayer pilot = new RidingFakePlayer(world);
+			boolean rode = pilot.startRiding(v, true, false);
+			pilot.setPlayerInput(new net.minecraft.util.PlayerInput(true, false, false, false, true, false, false));
+			for (int s = 0; s <= 3; s++) {
+				v.tudursvehiclemod$getStatusEffects().clearAll();
+				if (s > 0) {
+					v.tudursvehiclemod$getStatusEffects().inflict(StatusEffectType.ENGINE_FAILURE, s, false);
+				}
+				// 6 s: within a light one's 10 s before it goes away by itself on Normal.
+				for (int i = 0; i < 120; i++) {
+					v.setSyncedThrottleInput(1f);
+					v.tudursvehiclemod$setFuel(v.getMaxFuel());
+					step(v);
+					// Held where it is, undamaged: only the throttle is measured (an aircraft at full throttle would otherwise take off and come to grief).
+					v.setPosition(3000.5, TvmTest.GROUND_Y + (v instanceof com.example.tudursvehiclemod.entity.HelicopterEntity || v instanceof com.example.tudursvehiclemod.entity.VtolEntity ? 20 : 0), 2900.5);
+					v.setVelocity(Vec3d.ZERO);
+					v.tudursvehiclemod$setHealth(v.getMaxHealth());
+				}
+				double cap = s == 0 ? 1.0 : values.engineMaxThrottle[s - 1];
+				TvmTest.LOG.info("[tvmtest] STATUS throttle engine sev{} rode={} throttle={} cap={} stopped={} speedRatio={} | expected: throttle at most {} ({} for a helicopter's -1..1 lift), speedRatio 1",
+						s, rode, r(v.getThrottle()), r(v.tudursvehiclemod$getEngineThrottleCap()), v.tudursvehiclemod$isEngineStopped(),
+						r(v.tudursvehiclemod$getEffectiveMaxSpeed() / baseSpeed), r(cap), r(2 * cap - 1));
+			}
+			pilot.stopRiding();
+			v.discard();
+			v = fresh(t, world, id);
+			TvmTest.fillFuel(v);
+			step(v);
 			for (int s = 1; s <= 3; s++) {
 				v.tudursvehiclemod$getStatusEffects().clearAll();
 				v.tudursvehiclemod$getStatusEffects().inflict(StatusEffectType.ENGINE_FAILURE, s, false);
 				step(v);
-				TvmTest.LOG.info("[tvmtest] STATUS speed engine sev{} ratio={} expected={}", s, r(v.tudursvehiclemod$getEffectiveMaxSpeed() / baseSpeed),
-						r(Math.max(0.05, values.engineSpeedMultiplier[s - 1])));
+				TvmTest.LOG.info("[tvmtest] STATUS speed engine-unpiloted sev{} ratio={} expected={}", s, r(v.tudursvehiclemod$getEffectiveMaxSpeed() / baseSpeed),
+						r(Math.max(0.05, values.engineMaxThrottle[s - 1])));
 			}
 			if (StatusEffectType.FLOODING.appliesTo(v)) {
 				v.tudursvehiclemod$getStatusEffects().clearAll();
 				v.tudursvehiclemod$getStatusEffects().inflict(StatusEffectType.FLOODING, 2, false);
 				v.tudursvehiclemod$getStatusEffects().inflict(StatusEffectType.ENGINE_FAILURE, 1, false);
 				step(v);
-				TvmTest.LOG.info("[tvmtest] STATUS speed flooding2+engine1 ratio={} expected={}", r(v.tudursvehiclemod$getEffectiveMaxSpeed() / baseSpeed),
-						r(values.floodingSpeedMultiplier[1] * values.engineSpeedMultiplier[0]));
+				TvmTest.LOG.info("[tvmtest] STATUS speed flooding2+engine1-unpiloted ratio={} expected={}", r(v.tudursvehiclemod$getEffectiveMaxSpeed() / baseSpeed),
+						r(values.floodingSpeedMultiplier[1] * values.engineMaxThrottle[0]));
 			}
 			// Save / load.
 			v.tudursvehiclemod$getStatusEffects().clearAll();

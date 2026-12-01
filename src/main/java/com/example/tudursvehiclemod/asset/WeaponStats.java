@@ -241,7 +241,9 @@ public record WeaponStats(
 		// Type=<namespace>:<path> (anything containing ':') - an addon-registered custom weapon type
 		// (see WeaponType.CUSTOM's own doc and CustomWeaponTypes' own doc). Empty for every ordinary,
 		// built-in Type. weaponType is CUSTOM exactly when this is present.
-		java.util.Optional<net.minecraft.resources.Identifier> customTypeId
+		java.util.Optional<net.minecraft.resources.Identifier> customTypeId,
+		// TracerRatio/TracerColor/TracerBrightness, Illumination*, StatusEffectChance - see WeaponEffects' own doc. WeaponEffects.NONE when none are set.
+		WeaponEffects effects
 	) {
 	/** Used when a WeaponDefinition names a weapon that isn't currently loaded (missing file, failed to parse, or simply not reloaded yet). */
 	public static final WeaponStats FALLBACK = new WeaponStats(
@@ -253,7 +255,7 @@ public record WeaponStats(
 			0.0f, -1, -1, 0.0f, 0.03f, false, 40.0f, 0, 0.0f, false, 0xFFFFFFFF, 0xFFFFFFFF,
 			SightType.MOVE_SIGHT, 0, 0.0, 0.0, 3.0f, com.example.tudursvehiclemod.asset.CasTargetMode.BALLISTIC, 200.0f, 40.0f, 20.0f, true, 0.0f, 7, Optional.empty(), 1,
 			Optional.empty(), 0, false, Optional.empty(), Optional.empty(), Optional.empty(),
-			0.0f, 40, 5, false, 1.0f, false, false, Optional.empty(), Optional.empty(), Optional.empty(), false, 0.0f, Optional.empty());
+			0.0f, 40, 5, false, 1.0f, false, false, Optional.empty(), Optional.empty(), Optional.empty(), false, 0.0f, Optional.empty(), WeaponEffects.NONE);
 
 	/** True if this weapon's own Bomblet directive is actually configured (count > 0) - see VehicleProjectileEntity's own tudursvehiclemod$updateBombletDeployment() doc. */
 	public boolean hasBomblets() {

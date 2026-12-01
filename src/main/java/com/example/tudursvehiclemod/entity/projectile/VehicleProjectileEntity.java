@@ -390,6 +390,18 @@ public class VehicleProjectileEntity extends ThrowableItemProjectile {
 	/** How far below the water surface this torpedo's own target cruise depth sits - from the firing weapon's own TargetDepth stat (see WeaponStats's own doc), 2.0 default. Synced via DataTracker - see ACCELERATION_IN_WATER_TARGET's own doc. now that tudursvehiclemod$updateUnderwaterCruise() runs on the CLIENT too (see tick()'s own doc), the client needs these ACTUAL configured values (not just the hard-coded field defaults below, which tudursvehiclemod$setUnderwaterCruiseCapable's own caller - tryFireWeapon() - only ever overwrites on the SERVER) to compute the exact same cruising trajectory as the server, rather than merely approximating it with generic defaults. */
 	protected static final net.minecraft.network.syncher.EntityDataAccessor<Float> TARGET_DEPTH_OFFSET =
 			net.minecraft.network.syncher.SynchedEntityData.defineId(VehicleProjectileEntity.class, net.minecraft.network.syncher.EntityDataSerializers.FLOAT);
+	/** A tracer round's glow colour (ARGB; 0: not a tracer) - see asset.WeaponEffects. Set once when fired. */
+	protected static final net.minecraft.network.syncher.EntityDataAccessor<Integer> TRACER_COLOR =
+			net.minecraft.network.syncher.SynchedEntityData.defineId(VehicleProjectileEntity.class, net.minecraft.network.syncher.EntityDataSerializers.INT);
+	/** Light levels and reach, packed: the tracer's light level (bits 0-3), the illumination's (bits 4-7) and its radius in blocks (bits 8-15). Set once when fired. */
+	protected static final net.minecraft.network.syncher.EntityDataAccessor<Integer> GLOW_LIGHT =
+			net.minecraft.network.syncher.SynchedEntityData.defineId(VehicleProjectileEntity.class, net.minecraft.network.syncher.EntityDataSerializers.INT);
+	/** An illumination round's flare colour (ARGB) once it burns. */
+	protected static final net.minecraft.network.syncher.EntityDataAccessor<Integer> ILLUMINATION_COLOR =
+			net.minecraft.network.syncher.SynchedEntityData.defineId(VehicleProjectileEntity.class, net.minecraft.network.syncher.EntityDataSerializers.INT);
+	/** An illumination round's burn time left (ticks; 0: not burning - not yet, or never). The server counts it down. */
+	protected static final net.minecraft.network.syncher.EntityDataAccessor<Integer> ILLUMINATION_LEFT =
+			net.minecraft.network.syncher.SynchedEntityData.defineId(VehicleProjectileEntity.class, net.minecraft.network.syncher.EntityDataSerializers.INT);
 	/** Fallback yaw (degrees) for the unlikely edge case of a torpedo fired with essentially zero horizontal velocity (e.g. dropped straight down) - there's no real heading to lock onto in that case. */
 	protected static final float UNDERWATER_CRUISE_FALLBACK_YAW_DEGREES = 0f;
 
@@ -805,7 +817,140 @@ public class VehicleProjectileEntity extends ThrowableItemProjectile {
 		builder.define(ACCELERATION_IN_WATER_TARGET, 4.0f);
 		builder.define(VELOCITY_IN_WATER_RATE, 0.5f);
 		builder.define(TARGET_DEPTH_OFFSET, 2.0f);
+		builder.define(TRACER_COLOR, 0);
+		builder.define(GLOW_LIGHT, 0);
+		builder.define(ILLUMINATION_COLOR, 0);
+		builder.define(ILLUMINATION_LEFT, 0);
 	}
+
+	/** StatusEffectChance of the weapon that fired this (asset.WeaponEffects) - server side, read when it (or its explosion) hits a vehicle. */
+	protected float statusEffectChance = 1f;
+	/** IlluminationTime: ticks after firing before it turns into a flare (-1: never) - server side. */
+	protected int illuminationStartTicks = -1;
+	protected int illuminationDurationTicks;
+	protected float illuminationFallSpeed;
+	/** Whether this round has turned into a flare (server side; the client goes by ILLUMINATION_LEFT). */
+	protected boolean illuminationStarted;
+
+	/** The weapon file's tracer, illumination and status effect settings (asset.WeaponEffects); tracer: whether this particular round is one of its tracers. Called once, right after firing. */
+	public void tudursvehiclemod$setWeaponEffects(com.example.tudursvehiclemod.asset.WeaponEffects effects, boolean tracer) {
+		this.statusEffectChance = effects.statusEffectChance();
+		this.illuminationStartTicks = effects.illuminationTicks();
+		this.illuminationDurationTicks = effects.illuminationDurationTicks();
+		this.illuminationFallSpeed = effects.illuminationFallSpeed();
+		int tracerColor = effects.tracerColor();
+		// A colour whose packed value happens to be 0 (fully transparent black) would read as "no tracer" - nudged to a non-zero one that looks the same.
+		this.entityData.set(TRACER_COLOR, tracer ? (tracerColor == 0 ? 1 : tracerColor) : 0);
+		this.entityData.set(GLOW_LIGHT, (tracer ? effects.tracerBrightness() & 0xF : 0)
+				| (effects.illuminationBrightness() & 0xF) << 4
+				| (Math.min(255, Math.round(effects.illuminationRadius())) & 0xFF) << 8);
+		this.entityData.set(ILLUMINATION_COLOR, effects.illuminationColor());
+	}
+
+	/** Marks this round a tracer or not (asset.WeaponEffects.isTracerShot()) - the firing vehicle counts its rounds. */
+	public void tudursvehiclemod$setTracer(boolean tracer, int tracerColor, int tracerBrightness) {
+		this.entityData.set(TRACER_COLOR, tracer ? (tracerColor == 0 ? 1 : tracerColor) : 0);
+		int packed = this.entityData.get(GLOW_LIGHT) & ~0xF;
+		this.entityData.set(GLOW_LIGHT, packed | (tracer ? tracerBrightness & 0xF : 0));
+	}
+
+	public float tudursvehiclemod$getStatusEffectChance() {
+		return this.statusEffectChance;
+	}
+
+	/** A tracer's glow colour (ARGB), or 0 for an ordinary round - either side. Not while it burns as a flare. */
+	public int tudursvehiclemod$getTracerColor() {
+		return this.tudursvehiclemod$isIlluminating() ? 0 : this.entityData.get(TRACER_COLOR);
+	}
+
+	/** The light level (0-15) a tracer gives off as it flies. */
+	public int tudursvehiclemod$getTracerLight() {
+		return this.entityData.get(GLOW_LIGHT) & 0xF;
+	}
+
+	/** Whether it burns as a flare now (an illumination round past its IlluminationTime) - either side. */
+	public boolean tudursvehiclemod$isIlluminating() {
+		return this.entityData.get(ILLUMINATION_LEFT) > 0;
+	}
+
+	/** Burn time left (ticks) - the light fades over the last ILLUMINATION_FADE_TICKS. */
+	public int tudursvehiclemod$getIlluminationTicksLeft() {
+		return this.entityData.get(ILLUMINATION_LEFT);
+	}
+
+	public int tudursvehiclemod$getIlluminationColor() {
+		return this.entityData.get(ILLUMINATION_COLOR);
+	}
+
+	/** The light level (0-15) of the flare at full strength. */
+	public int tudursvehiclemod$getIlluminationLight() {
+		return (this.entityData.get(GLOW_LIGHT) >> 4) & 0xF;
+	}
+
+	/** How far the flare lights (blocks). */
+	public float tudursvehiclemod$getIlluminationRadius() {
+		return Math.max(1, (this.entityData.get(GLOW_LIGHT) >> 8) & 0xFF);
+	}
+
+	/** How strong the flare is now (0-1): full until its last ILLUMINATION_FADE_TICKS, when it dies away. 0 when not burning. */
+	public float tudursvehiclemod$getIlluminationStrength() {
+		int left = this.entityData.get(ILLUMINATION_LEFT);
+		return left <= 0 ? 0f : Math.min(1f, left / (float) ILLUMINATION_FADE_TICKS);
+	}
+
+	/** How long a flare takes to die away at the end of its burn. */
+	public static final int ILLUMINATION_FADE_TICKS = 40;
+
+	/** Server side, before the ordinary flight: past its IlluminationTime an illumination round turns into a flare - it stops being a weapon (no more hits or explosion, no guidance) and starts burning. */
+	private void tudursvehiclemod$updateIlluminationStart() {
+		if (this.illuminationStarted || this.illuminationStartTicks < 0 || this.tickCount < this.illuminationStartTicks) {
+			return;
+		}
+		this.illuminationStarted = true;
+		this.damage = 0f;
+		this.explosionPower = 0f;
+		this.explosionPowerInWater = 0f;
+		this.bombletCount = 0;
+		this.entityData.set(GUIDED_MISSILE_ACTIVE, false);
+		this.entityData.set(ILLUMINATION_LEFT, Math.max(1, this.illuminationDurationTicks));
+	}
+
+	/** One tick of a burning flare, in place of the ordinary flight (either side, so the client's copy drifts as the server's does): it sheds its speed and settles into a slow fall at IlluminationFallSpeed, stops where it lands (floating on water), and gives off a little smoke. The server counts its burn down and removes it once spent. */
+	private void tudursvehiclemod$tickIllumination() {
+		this.baseTick();
+		Vec3 velocity = this.getDeltaMovement();
+		double fall = -Math.max(0.0, this.illuminationFallSpeed > 0f || !this.level().isClientSide() ? this.illuminationFallSpeed : ILLUMINATION_CLIENT_FALL_GUESS);
+		double vy = velocity.y + (fall - velocity.y) * ILLUMINATION_SETTLE_RATE;
+		velocity = new Vec3(velocity.x * ILLUMINATION_HORIZONTAL_DRAG, vy, velocity.z * ILLUMINATION_HORIZONTAL_DRAG);
+		if (this.isInWater()) {
+			velocity = new Vec3(velocity.x * 0.5, Math.max(0.0, velocity.y), velocity.z * 0.5);
+		}
+		this.move(net.minecraft.world.entity.MoverType.SELF, velocity);
+		if (this.onGround() || this.horizontalCollision) {
+			velocity = new Vec3(0, this.onGround() ? 0 : velocity.y, 0);
+		}
+		this.setDeltaMovement(velocity);
+		if (this.level().isClientSide()) {
+			if (this.tickCount % 4 == 0) {
+				this.level().addParticle(net.minecraft.core.particles.ParticleTypes.WHITE_SMOKE, this.getX(), this.getY() + 0.1, this.getZ(),
+						(this.random.nextDouble() - 0.5) * 0.02, 0.03, (this.random.nextDouble() - 0.5) * 0.02);
+			}
+			return;
+		}
+		int left = this.entityData.get(ILLUMINATION_LEFT) - 1;
+		if (left <= 0) {
+			this.discard();
+			return;
+		}
+		this.entityData.set(ILLUMINATION_LEFT, left);
+	}
+
+	/** How quickly a flare settles to its fall speed (fraction of the gap each tick). */
+	private static final double ILLUMINATION_SETTLE_RATE = 0.12;
+	/** How quickly a flare sheds its horizontal speed (kept each tick). */
+	private static final double ILLUMINATION_HORIZONTAL_DRAG = 0.9;
+	/** The client doesn't know the weapon's IlluminationFallSpeed; its copy falls at the default and the server's position corrects it. */
+	private static final double ILLUMINATION_CLIENT_FALL_GUESS = com.example.tudursvehiclemod.asset.WeaponEffects.DEFAULT_ILLUMINATION_FALL_SPEED;
 
 	@Override
 	protected Item getDefaultItem() {
@@ -883,6 +1028,14 @@ public class VehicleProjectileEntity extends ThrowableItemProjectile {
 	@Override
 	public void tick() {
 		if (this.tudursvehiclemod$discardIfRestoredFromSave()) {
+			return;
+		}
+		// An illumination round: a weapon until its IlluminationTime, a slowly falling flare from then on (asset.WeaponEffects).
+		if (!this.level().isClientSide()) {
+			this.tudursvehiclemod$updateIlluminationStart();
+		}
+		if (this.tudursvehiclemod$isIlluminating()) {
+			this.tudursvehiclemod$tickIllumination();
 			return;
 		}
 		if (this instanceof VehicleModelProjectileEntity modelProjectile && !this.level().isClientSide()) {

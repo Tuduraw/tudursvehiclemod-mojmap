@@ -75,6 +75,36 @@ hatch open/close described in `Readme_Vehicle.md`).
 
 ---
 
+## Elevators (`elevator_parts`)
+
+Unique to this mod. Parts that tilt with the aircraft's pitching (nose up
+and down): one way while the nose comes up, the other while it goes
+down, level again once the pitching stops. They move however it's flown
+- by a player, the autopilot or an addon mod - and look the same to every
+player. VTOLs can use them too.
+
+- **Format**: array of objects (default: empty array). Each element:
+  - `part` (required): the OBJ part name
+  - `pivot_x` / `pivot_y` / `pivot_z` (default `0.0`): the centre of
+    rotation (usually the elevator's leading edge)
+  - `axis_x` / `axis_y` / `axis_z` (default `1.0` / `0.0` / `0.0`): the axis
+  - `max_angle` (default `20.0`): the furthest it tilts (degrees)
+  - `full_rate` (default `4.0`): pitching at this rate (degrees a tick) or
+    faster tilts it the full `max_angle`; slower, in proportion
+- **Direction**: nose up turns it `max_angle` about its axis, nose down
+  `-max_angle`. With the default axis (`+X`) and the elevator behind its
+  pivot (towards `-Z`), its trailing edge rises as the nose comes up and
+  drops as it goes down, as on a real aircraft. If yours moves the other
+  way, reverse the axis (`axis_x: -1.0`)
+- **Example**:
+  ```json
+  "elevator_parts": [
+    { "part": "$elevator", "pivot_x": 0.0, "pivot_y": 1.95, "pivot_z": -5.4, "max_angle": 25.0 }
+  ]
+  ```
+
+---
+
 ## Landing gear
 
 Used together with `toggle_parts`'s own `trigger: "landing_gear"`

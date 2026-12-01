@@ -706,6 +706,16 @@ How it behaves once tilted:
   ]
   ```
 
+### `status_effect_chance`
+- **Format**: number, 0 or more (default `1`)
+- **Description**: Unique to this mod. A multiplier on the chances of the
+  status effects (fire, flooding, engine failure, fuel leak) hits cause
+  this vehicle: below `1` rarer, `0` never, above `1` more often (a
+  chance tops out at certain). Multiplied with the hitting weapon's own
+  `StatusEffectChance` (`Readme_Weapon.md`). Absent: the server
+  settings' chances as they are
+- **Example**: `"status_effect_chance": 0.5`
+
 ### `damage_factor`
 - **Format**: float (default: `1.0`)
 - **Description**: A multiplier on damage taken by the riding player.

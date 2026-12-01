@@ -529,7 +529,9 @@ public class SubmarineEntity extends AbstractVehicleEntity implements FreeCamera
 		float current = this.getThrottle();
 		float next = current;
 		// This method never checked fuel at all (unlike the shared updateThrottle() other vehicle types use, which zeroes current for outOfFuel||wingLocked) - added the same gate here.
-		boolean outOfFuel = this.tudursvehiclemod$isOutOfFuel();
+		// An engine failure stops the engine like an empty tank, or limits how far the throttle goes either way (tudursvehiclemod$getEngineThrottleCap()).
+		boolean outOfFuel = this.tudursvehiclemod$isEngineStopped();
+		float engineCap = this.tudursvehiclemod$getEngineThrottleCap();
 
 		if (piloted) {
 			if (outOfFuel) {
@@ -538,9 +540,12 @@ public class SubmarineEntity extends AbstractVehicleEntity implements FreeCamera
 				float step = THROTTLE_STEP * this.getDefinition().throttleUpDown().orElse(1.0f);
 				float input = this.getSyncedThrottleInput();
 				if (input > 0) {
-					next = Math.min(MAX_FORWARD_THROTTLE, current + step);
+					next = Math.min(Math.min(MAX_FORWARD_THROTTLE, engineCap), current + step);
 				} else if (input < 0) {
-					next = Math.max(this.getDefinition().reverseThrottle(), current - step);
+					next = Math.max(Math.max(this.getDefinition().reverseThrottle(), -engineCap), current - step);
+				}
+				if (engineCap < 1f) {
+					next = Mth.clamp(next, -engineCap, engineCap);
 				}
 				if ((current > 0 && next <= 0 && input < 0) || (current < 0 && next >= 0 && input > 0)) {
 					next = 0f;

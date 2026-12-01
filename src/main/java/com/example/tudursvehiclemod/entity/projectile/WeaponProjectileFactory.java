@@ -64,6 +64,8 @@ public final class WeaponProjectileFactory {
 		projectile.tudursvehiclemod$setFuelAirExplosive(stats.fuelAirExplosive());
 		projectile.tudursvehiclemod$setTrajectoryParticle(stats.trajectoryParticle(), stats.trajectoryParticleStartTick(), stats.disableSmoke());
 		projectile.tudursvehiclemod$setBulletColors(stats.bulletColor(), stats.bulletColorInWater());
+		// Tracers, illumination and StatusEffectChance (asset.WeaponEffects). With TracerRatio 1 every round is a tracer; for a sparser ratio the shooter counts its rounds and marks them (tudursvehiclemod$setTracer() - AbstractVehicleEntity does), so here only the first-of-every-n rule's "all" case applies.
+		projectile.tudursvehiclemod$setWeaponEffects(stats.effects(), stats.effects().tracerRatio() == 1);
 		projectile.tudursvehiclemod$setExplodeOnWaterContact(
 				stats.weaponType() == WeaponType.BOMB || stats.weaponType() == WeaponType.DROP_TANK);
 		projectile.tudursvehiclemod$setSplashScale(stats.bulletScale());

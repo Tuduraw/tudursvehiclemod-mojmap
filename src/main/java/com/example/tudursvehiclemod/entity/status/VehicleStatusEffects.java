@@ -18,7 +18,7 @@ import net.minecraft.world.item.Item;
  *
  * <ul>
  * <li>Caused by hits: a weapon's hit or an explosion (onHit()), at the chances of the difficulty in play (StatusEffectSettings). A worse roll of a kind the vehicle already has makes it worse; a milder one changes nothing.</li>
- * <li>Their effects (tickServer()): fire and flooding cost health, a fuel leak costs fuel, flooding and an engine failure lower the top speed (speedMultiplier()), and every hit does more damage while any is severe (damageMultiplier()).</li>
+ * <li>Their effects (tickServer()): fire and flooding cost health, a fuel leak costs fuel, flooding lowers the top speed (speedMultiplier()), an engine failure the highest throttle (engineThrottleCap() - the engine stops at 0), and every hit does more damage while any is severe (damageMultiplier()).</li>
  * <li>Repaired by time (autoRepairSeconds per severity - never, at -1) or by hand (requestManualRepair(): the repair key repairs all of them together, using up repair items by severity - a severity 3 one only with the vehicle standing still). Repairing the vehicle's health doesn't touch them, nor do they touch it.</li>
  * <li>Cleared when the vehicle is destroyed. Saved with the vehicle.</li>
  * </ul> */
@@ -109,7 +109,7 @@ public final class VehicleStatusEffects {
 		return Double.isFinite(multiplier) && multiplier > 0 ? (float) multiplier : 1f;
 	}
 
-	/** Top speed multiplier from flooding and an engine failure (at least VehicleSpeedScaling.MIN, so nothing divides by 0). Server side - the client reads the synced copy (AbstractVehicleEntity.tudursvehiclemod$getStatusSpeedMultiplier()). */
+	/** Top speed multiplier from flooding (at least VehicleSpeedScaling.MIN, so nothing divides by 0). Server side - the client reads the synced copy (AbstractVehicleEntity.tudursvehiclemod$getStatusSpeedMultiplier(), which adds an engine failure's for a vehicle flying itself). */
 	public float speedMultiplier() {
 		if (this.severity.isEmpty()) {
 			return 1f;
@@ -120,28 +120,44 @@ public final class VehicleStatusEffects {
 		if (flooding > 0) {
 			multiplier *= StatusEffectValues.at(values.floodingSpeedMultiplier, flooding, 1.0);
 		}
-		int engine = this.severityOf(StatusEffectType.ENGINE_FAILURE);
-		if (engine > 0) {
-			multiplier *= StatusEffectValues.at(values.engineSpeedMultiplier, engine, 1.0);
-		}
 		if (!Double.isFinite(multiplier)) {
 			return 1f;
 		}
 		return (float) Math.max(com.example.tudursvehiclemod.entity.VehicleSpeedScaling.MIN, Math.min(1.0, multiplier));
 	}
 
+	/** The highest throttle an engine failure leaves (engineMaxThrottle by its severity, 0-1): 1 without one, 0 the engine has stopped. Server side - the client reads the synced copy (AbstractVehicleEntity.tudursvehiclemod$getEngineThrottleCap()). */
+	public float engineThrottleCap() {
+		int engine = this.severityOf(StatusEffectType.ENGINE_FAILURE);
+		if (engine <= 0) {
+			return 1f;
+		}
+		double cap = StatusEffectValues.at(StatusEffectSettings.values().engineMaxThrottle, engine, 1.0);
+		return Double.isFinite(cap) ? (float) Math.max(0.0, Math.min(1.0, cap)) : 1f;
+	}
+
 	// ------------------------------------------------------------------ causes
 
 	/** A hit for damage (after armor) from source: rolls each kind of status effect the vehicle can have. */
 	public void onHit(ServerLevel level, float damage) {
+		this.onHit(level, damage, 1f);
+	}
+
+	/** onHit() with the hitting weapon's StatusEffectChance (WeaponEffects) - multiplied with the vehicle's own status_effect_chance (asset.StatusEffectChances) onto every chance: 0 none, above 1 more often (a chance still tops out at certain). */
+	public void onHit(ServerLevel level, float damage, float weaponChanceMultiplier) {
 		if (damage <= 0f || this.vehicle.tudursvehiclemod$isDestroyed()) {
 			return;
 		}
+		double chanceMultiplier = (double) weaponChanceMultiplier
+				* com.example.tudursvehiclemod.asset.StatusEffectChances.of(this.vehicle.getVehicleDefinitionId());
+		if (!(chanceMultiplier > 0.0)) {
+			return;
+		}
 		StatusEffectValues values = StatusEffectSettings.values();
-		double scale = 1.0;
+		double scale = chanceMultiplier;
 		double fullAt = values.fullChanceDamageFraction * this.vehicle.getMaxHealth();
 		if (fullAt > 0) {
-			scale = Math.min(1.0, damage / fullAt);
+			scale *= Math.min(1.0, damage / fullAt);
 		}
 		for (StatusEffectType type : StatusEffectType.values()) {
 			if (!type.fromHits() || !type.appliesTo(this.vehicle)) {
@@ -604,7 +620,7 @@ public final class VehicleStatusEffects {
 			repairingBits |= 1 << type.ordinal();
 		}
 		float progress = this.repairing.isEmpty() ? 0f : this.repairProgress(StatusEffectSettings.values());
-		this.vehicle.tudursvehiclemod$setStatusSync(bits, this.speedMultiplier(), repairingBits, progress);
+		this.vehicle.tudursvehiclemod$setStatusSync(bits, this.speedMultiplier(), repairingBits, progress, this.engineThrottleCap());
 	}
 
 	/** Whether type is in the timed repair under way, from the synced bits (AbstractVehicleEntity.tudursvehiclemod$getStatusRepairingBits()). */
