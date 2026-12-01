@@ -105,6 +105,31 @@ player. VTOLs can use them too.
 
 ---
 
+## Rudders (`rudder_parts`)
+
+Unique to this mod. Parts that tilt with the aircraft's yawing (its nose
+swinging left and right). Written and behaving as elevators
+(`elevator_parts`) do, except:
+
+- **Defaults**: the axis `axis_x` / `axis_y` / `axis_z` = `0.0` / `1.0` /
+  `0.0` (vertical), `full_rate` `3.0` (degrees a tick)
+- **Direction**: the nose swinging right turns it `max_angle` about its
+  axis, left `-max_angle`. With the default axis (`+Y`) and the rudder
+  behind its pivot (towards `-Z`), its trailing edge swings right as the
+  nose swings right and left as it swings left, as on a real aircraft. If
+  yours moves the other way, reverse the axis (`axis_y: -1.0`)
+- **What counts as yaw**: turning about the aircraft's own vertical axis.
+  In a banked turn most of the nose's change of heading is pitch, so the
+  rudders move less
+- **Example**:
+  ```json
+  "rudder_parts": [
+    { "part": "$rudder", "pivot_x": 0.0, "pivot_y": 2.8, "pivot_z": -5.6, "max_angle": 25.0 }
+  ]
+  ```
+
+---
+
 ## Landing gear
 
 Used together with `toggle_parts`'s own `trigger: "landing_gear"`

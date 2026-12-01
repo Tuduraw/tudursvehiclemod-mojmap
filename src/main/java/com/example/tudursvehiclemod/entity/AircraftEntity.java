@@ -3564,16 +3564,22 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 	/** The smoothed pitch rate the elevators (asset.ElevatorParts) follow, degrees a tick, positive nose up: this tick's and the last. Client side only. */
 	private float elevatorPitchRate;
 	private float prevElevatorPitchRate;
-	/** The orientation at the last elevator update - the pitch rate is the turn since then about the aircraft's own lateral axis. */
+	/** The same for the rudders (asset.ElevatorParts.rudders()): the smoothed yaw rate, degrees a tick, positive nose right. */
+	private float rudderYawRate;
+	private float prevRudderYawRate;
+	/** The orientation at the last elevator/rudder update - the pitch and yaw rates are the turn since then about the aircraft's own lateral and vertical axes. */
 	private Quaternionf elevatorLastOrientation;
 
 	/** How quickly the elevators follow the pitching (fraction of the gap each tick) - quick, but smooth enough that a jittery pitch rate doesn't make them flutter. */
 	private static final float ELEVATOR_RESPONSE = 0.35f;
 
-	/** Client side, every tick, for an aircraft with elevators: they follow its pitch rate about its own lateral axis (so a banked pull is still a pull) - each by its own full_rate (asset.ElevatorPart) - level again once it stops pitching. Works for whoever flies it - the player, the autopilot, an addon - and on every client, from the orientation each one sees. */
+	/** Client side, every tick, for an aircraft with elevators or rudders: the elevators follow its pitch rate about its own lateral axis (so a banked pull is still a pull), the rudders its yaw rate about its own vertical axis - each by its own full_rate (asset.ElevatorPart) - back to centre once it stops turning that way. Works for whoever flies it - the player, the autopilot, an addon - and on every client, from the orientation each one sees. */
 	private void tudursvehiclemod$updateElevatorDeflection() {
 		this.prevElevatorPitchRate = this.elevatorPitchRate;
-		if (com.example.tudursvehiclemod.asset.ElevatorParts.of(this.getVehicleDefinitionId()).isEmpty() || this.orientation == null) {
+		this.prevRudderYawRate = this.rudderYawRate;
+		net.minecraft.resources.Identifier id = this.getVehicleDefinitionId();
+		if ((com.example.tudursvehiclemod.asset.ElevatorParts.of(id).isEmpty() && com.example.tudursvehiclemod.asset.ElevatorParts.rudders(id).isEmpty())
+				|| this.orientation == null) {
 			return;
 		}
 		if (this.elevatorLastOrientation == null) {
@@ -3589,6 +3595,16 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 		float limit = Math.max(0.5f, this.getPitchFollowRateDegrees());
 		float target = this.tudursvehiclemod$isDestroyed() ? this.elevatorPitchRate : Mth.clamp(noseUpDegrees, -limit, limit);
 		this.elevatorPitchRate += (target - this.elevatorPitchRate) * ELEVATOR_RESPONSE;
+		// About +Y a positive angle swings the nose (+Z) towards +X - to the left of an aircraft facing +Z - so the nose-right rate is its negative.
+		float noseRightDegrees = (float) -Math.toDegrees(2.0 * Math.asin(Mth.clamp(turn.y * sign, -1f, 1f)));
+		float yawLimit = Math.max(0.5f, this.getYawFollowRateDegrees());
+		float yawTarget = this.tudursvehiclemod$isDestroyed() ? this.rudderYawRate : Mth.clamp(noseRightDegrees, -yawLimit, yawLimit);
+		this.rudderYawRate += (yawTarget - this.rudderYawRate) * ELEVATOR_RESPONSE;
+	}
+
+	@Override
+	public float tudursvehiclemod$getRudderYawRate(float tickDelta) {
+		return this.prevRudderYawRate + (this.rudderYawRate - this.prevRudderYawRate) * tickDelta;
 	}
 
 	@Override

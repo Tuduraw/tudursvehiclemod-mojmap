@@ -130,6 +130,7 @@ public final class BellyLandingOffsets {
 	static float compute(Path modelFile, VehicleDefinition def, List<TogglePart> gearParts, Identifier vehicleId) {
 		Set<String> animated = animatedPartNames(def);
 		ElevatorParts.of(vehicleId).forEach(part -> animated.add(part.part()));
+		ElevatorParts.rudders(vehicleId).forEach(part -> animated.add(part.part()));
 		Map<String, TogglePart> gearByName = new HashMap<>();
 		for (TogglePart part : gearParts) {
 			gearByName.put(part.part(), part);

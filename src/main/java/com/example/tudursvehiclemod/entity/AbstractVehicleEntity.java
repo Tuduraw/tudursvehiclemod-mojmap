@@ -6105,23 +6105,37 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 				(float) wheelPart.steerAxisX(), (float) wheelPart.steerAxisY(), (float) wheelPart.steerAxisZ());
 	}
 
-	/** SteeringWheelPart's own rotation, proportional to the smoothed/interpolated steering fraction up to maxAngle - unlike WheelPart, this IS the entire rotation (no separate spin stage). */
 	/** The pitch rate the elevators (asset.ElevatorParts) follow, degrees a tick (positive: nose up), at tickDelta - client side, for rendering. 0 here; AircraftEntity follows its pitching. */
 	public float tudursvehiclemod$getElevatorPitchRate(float tickDelta) {
 		return 0f;
 	}
 
+	/** The yaw rate the rudders (asset.ElevatorParts.rudders()) follow, degrees a tick (positive: nose right), at tickDelta - client side, for rendering. 0 here; AircraftEntity follows its yawing. */
+	public float tudursvehiclemod$getRudderYawRate(float tickDelta) {
+		return 0f;
+	}
+
 	/** An elevator's rotation about its own pivot (asset.ElevatorPart): in proportion to the pitch rate up to its fullRate, maxAngle from there on. */
 	public Quaternionf tudursvehiclemod$getElevatorRotation(com.example.tudursvehiclemod.asset.ElevatorPart elevator, float tickDelta) {
-		float deflection = Mth.clamp(this.tudursvehiclemod$getElevatorPitchRate(tickDelta) / Math.max(0.01f, elevator.fullRate()), -1f, 1f);
-		float angleDeg = deflection * elevator.maxAngle();
-		if (angleDeg == 0f || (elevator.axisX() == 0.0 && elevator.axisY() == 0.0 && elevator.axisZ() == 0.0)) {
+		return tudursvehiclemod$controlSurfaceRotation(elevator, this.tudursvehiclemod$getElevatorPitchRate(tickDelta));
+	}
+
+	/** A rudder's rotation about its own pivot (asset.ElevatorPart, from "rudder_parts"): in proportion to the yaw rate up to its fullRate, maxAngle from there on. */
+	public Quaternionf tudursvehiclemod$getRudderRotation(com.example.tudursvehiclemod.asset.ElevatorPart rudder, float tickDelta) {
+		return tudursvehiclemod$controlSurfaceRotation(rudder, this.tudursvehiclemod$getRudderYawRate(tickDelta));
+	}
+
+	private static Quaternionf tudursvehiclemod$controlSurfaceRotation(com.example.tudursvehiclemod.asset.ElevatorPart surface, float rate) {
+		float deflection = Mth.clamp(rate / Math.max(0.01f, surface.fullRate()), -1f, 1f);
+		float angleDeg = deflection * surface.maxAngle();
+		if (angleDeg == 0f || (surface.axisX() == 0.0 && surface.axisY() == 0.0 && surface.axisZ() == 0.0)) {
 			return new Quaternionf();
 		}
 		return new Quaternionf().rotateAxis((float) Math.toRadians(angleDeg),
-				(float) elevator.axisX(), (float) elevator.axisY(), (float) elevator.axisZ());
+				(float) surface.axisX(), (float) surface.axisY(), (float) surface.axisZ());
 	}
 
+	/** SteeringWheelPart's own rotation, proportional to the smoothed/interpolated steering fraction up to maxAngle - unlike WheelPart, this IS the entire rotation (no separate spin stage). */
 	public Quaternionf tudursvehiclemod$getSteeringWheelRotation(com.example.tudursvehiclemod.asset.SteeringWheelPart steeringWheelPart, float tickDelta) {
 		float fraction = this.prevSmoothedSteeringFraction + (this.smoothedSteeringFraction - this.prevSmoothedSteeringFraction) * tickDelta;
 		float angleDeg = fraction * steeringWheelPart.maxAngle();

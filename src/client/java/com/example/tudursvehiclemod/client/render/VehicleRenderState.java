@@ -89,6 +89,9 @@ public class VehicleRenderState extends EntityRenderState {
 	/** Elevators (asset.ElevatorParts) and each one's rotation about its own pivot this frame. */
 	public java.util.List<com.example.tudursvehiclemod.asset.ElevatorPart> elevatorParts = java.util.List.of();
 	public java.util.Map<String, org.joml.Quaternionf> elevatorPartRotation = java.util.Map.of();
+	/** Rudders (asset.ElevatorParts.rudders()) and each one's rotation about its own pivot this frame. */
+	public java.util.List<com.example.tudursvehiclemod.asset.ElevatorPart> rudderParts = java.util.List.of();
+	public java.util.Map<String, org.joml.Quaternionf> rudderPartRotation = java.util.Map.of();
 	/** part name -> this steering wheel's own current rotation, captured this frame. */
 	public java.util.Map<String, org.joml.Quaternionf> steeringWheelPartRotation = java.util.Map.of();
 

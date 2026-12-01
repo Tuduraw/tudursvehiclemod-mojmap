@@ -105,6 +105,8 @@ public class TvmTestClient implements ClientModInitializer {
 	}
 
 	/** -Dtvmtest.fxscene=ride: once riding an aircraft (/tvmtest fxride), third person from behind, pitching it 20 degrees either way every 40 ticks; logs the elevators' pitch rate every 5 ticks and takes fx-ride-<tick>.png at the input's extremes; quits at 120. */
+	float fxRideBaseYaw;
+
 	void fxRideTick(MinecraftClient client) {
 		if (!(client.player.getVehicle() instanceof com.example.tudursvehiclemod.entity.AircraftEntity a)) {
 			return;
@@ -117,14 +119,23 @@ public class TvmTestClient implements ClientModInitializer {
 		}
 		float input = (float) (4.0 * Math.sin(fxTicks * 2 * Math.PI / 40.0));
 		// The pilot's client moves the aircraft: its pitch swung directly (20 degrees either way every 40 ticks), as a pilot pulling and pushing would.
-		a.setPitch((float) (-20.0 * Math.sin(fxTicks * 2 * Math.PI / 40.0)));
+		// -Dtvmtest.fxride.axis=yaw: its heading swung instead (the rudders).
+		if ("yaw".equals(System.getProperty("tvmtest.fxride.axis"))) {
+			if (fxTicks == 1) {
+				fxRideBaseYaw = a.getYaw();
+			}
+			a.setYaw(fxRideBaseYaw + (float) (20.0 * Math.sin(fxTicks * 2 * Math.PI / 40.0)));
+		} else {
+			a.setPitch((float) (-20.0 * Math.sin(fxTicks * 2 * Math.PI / 40.0)));
+		}
 
 		if (fxTicks % 5 == 0) {
-			TvmTest.LOG.info("[tvmtest] FXRIDE t={} input={} elevatorPitchRate={} pitch={}", fxTicks, Math.round(input * 100) / 100.0,
-					Math.round(a.tudursvehiclemod$getElevatorPitchRate(1f) * 100) / 100.0, Math.round(a.getPitch()));
+			TvmTest.LOG.info("[tvmtest] FXRIDE t={} input={} elevatorPitchRate={} pitch={} rudderYawRate={} yaw={}", fxTicks, Math.round(input * 100) / 100.0,
+					Math.round(a.tudursvehiclemod$getElevatorPitchRate(1f) * 100) / 100.0, Math.round(a.getPitch()),
+					Math.round(a.tudursvehiclemod$getRudderYawRate(1f) * 100) / 100.0, Math.round(a.getYaw()));
 		}
 		if (fxTicks == 20 || fxTicks == 30 || fxTicks == 40 || fxTicks == 50) {
-			String name = "fx-ride-" + fxTicks + ".png";
+			String name = "fx-ride-" + System.getProperty("tvmtest.fxride.axis", "pitch") + "-" + fxTicks + ".png";
 			net.minecraft.client.util.ScreenshotRecorder.saveScreenshot(client.runDirectory, name, client.getFramebuffer(), 1, text -> TvmTest.LOG.info("[tvmtest] FXRIDE screenshot {}", name));
 		}
 		if (fxTicks >= 120) {

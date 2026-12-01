@@ -187,6 +187,17 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 		} else {
 			state.elevatorPartRotation = java.util.Map.of();
 		}
+		// Rudders, likewise.
+		state.rudderParts = com.example.tudursvehiclemod.asset.ElevatorParts.rudders(entity.getVehicleDefinitionId());
+		if (!state.rudderParts.isEmpty()) {
+			java.util.Map<String, org.joml.Quaternionf> rudderRotation = new java.util.HashMap<>();
+			for (var rudder : state.rudderParts) {
+				rudderRotation.put(rudder.part(), entity.tudursvehiclemod$getRudderRotation(rudder, tickProgress));
+			}
+			state.rudderPartRotation = rudderRotation;
+		} else {
+			state.rudderPartRotation = java.util.Map.of();
+		}
 
 		state.steeringWheelParts = def.steeringWheelParts();
 		if (!def.steeringWheelParts().isEmpty()) {
@@ -490,14 +501,21 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 				matrices.popPose();
 			}
 
-			// Elevators (asset.ElevatorPart) - tilted about their own pivot with the pitching.
-			for (var elevator : state.elevatorParts) {
+			// Elevators and rudders (asset.ElevatorPart) - tilted about their own pivot with the pitching / yawing.
+			java.util.List<com.example.tudursvehiclemod.asset.ElevatorPart> surfaces = state.rudderParts.isEmpty() ? state.elevatorParts
+					: new java.util.ArrayList<>(state.elevatorParts);
+			if (!state.rudderParts.isEmpty()) {
+				surfaces.addAll(state.rudderParts);
+			}
+			for (int surfaceIndex = 0; surfaceIndex < surfaces.size(); surfaceIndex++) {
+				var elevator = surfaces.get(surfaceIndex);
 				ObjModel.Triangles partTriangles = model.getGroup(elevator.part());
 				if (partTriangles.isEmpty()) {
 					continue;
 				}
 				matrices.pushPose();
-				org.joml.Quaternionf rotation = state.elevatorPartRotation.getOrDefault(elevator.part(), new org.joml.Quaternionf());
+				java.util.Map<String, org.joml.Quaternionf> rotations = surfaceIndex < state.elevatorParts.size() ? state.elevatorPartRotation : state.rudderPartRotation;
+				org.joml.Quaternionf rotation = rotations.getOrDefault(elevator.part(), new org.joml.Quaternionf());
 				matrices.translate(elevator.pivotX(), elevator.pivotY(), elevator.pivotZ());
 				matrices.mulPose(rotation);
 				matrices.translate(-elevator.pivotX(), -elevator.pivotY(), -elevator.pivotZ());
@@ -634,6 +652,9 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 				names.add(part.part());
 			}
 			for (var part : state.elevatorParts) {
+				names.add(part.part());
+			}
+			for (var part : state.rudderParts) {
 				names.add(part.part());
 			}
 			return names;

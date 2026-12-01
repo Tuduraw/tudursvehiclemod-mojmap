@@ -9,7 +9,7 @@ import net.minecraft.resources.Identifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** A vehicle's elevators - the vehicle JSON's "elevator_parts" (ElevatorPart). Read by VehicleDefinitionReloadListener from the same file as the definition - as DamageZone and BellyLandingOffsets are - rather than kept in the VehicleDefinition record, so adding them changes no constructor (addon mods build VehicleDefinitions themselves). Their OBJ groups are left out of the static body and drawn tilted (VehicleEntityRenderer). */
+/** A vehicle's elevators and rudders - the vehicle JSON's "elevator_parts" and "rudder_parts" (ElevatorPart). Read by VehicleDefinitionReloadListener from the same file as the definition - as DamageZone and BellyLandingOffsets are - rather than kept in the VehicleDefinition record, so adding them changes no constructor (addon mods build VehicleDefinitions themselves). Their OBJ groups are left out of the static body and drawn tilted (VehicleEntityRenderer). */
 public final class ElevatorParts {
 
 	private static final Logger LOGGER = LoggerFactory.getLogger("VehicleMod/ElevatorParts");
@@ -17,35 +17,52 @@ public final class ElevatorParts {
 	private ElevatorParts() {
 	}
 
-	private static volatile Map<Identifier, List<ElevatorPart>> parts = Map.of();
+	/** A vehicle's elevators and rudders (either list may be empty). */
+	public record Surfaces(List<ElevatorPart> elevators, List<ElevatorPart> rudders) {
+	}
+
+	private static volatile Map<Identifier, Surfaces> parts = Map.of();
 
 	/** The vehicle's elevators (none when it has no "elevator_parts"). */
 	public static List<ElevatorPart> of(Identifier vehicleId) {
-		List<ElevatorPart> list = vehicleId == null ? null : parts.get(vehicleId);
-		return list != null ? list : List.of();
+		Surfaces surfaces = vehicleId == null ? null : parts.get(vehicleId);
+		return surfaces != null ? surfaces.elevators() : List.of();
 	}
 
-	public static void setAll(Map<Identifier, List<ElevatorPart>> values) {
+	/** The vehicle's rudders (none when it has no "rudder_parts"). */
+	public static List<ElevatorPart> rudders(Identifier vehicleId) {
+		Surfaces surfaces = vehicleId == null ? null : parts.get(vehicleId);
+		return surfaces != null ? surfaces.rudders() : List.of();
+	}
+
+	public static void setAll(Map<Identifier, Surfaces> values) {
 		parts = Map.copyOf(values);
 	}
 
-	/** A vehicle file's "elevator_parts" into values (replacing whatever an earlier file with the same id had). A malformed list is logged and left out. */
-	static void read(Identifier vehicleId, JsonElement json, Map<Identifier, List<ElevatorPart>> values) {
+	/** A vehicle file's "elevator_parts" and "rudder_parts" into values (replacing whatever an earlier file with the same id had). A malformed list is logged and left out. */
+	static void read(Identifier vehicleId, JsonElement json, Map<Identifier, Surfaces> values) {
 		values.remove(vehicleId);
 		if (!json.isJsonObject()) {
 			return;
 		}
-		JsonElement list = json.getAsJsonObject().get("elevator_parts");
-		if (list == null) {
-			return;
+		List<ElevatorPart> elevators = readList(vehicleId, json.getAsJsonObject().get("elevator_parts"), "elevator_parts", ElevatorPart.CODEC);
+		List<ElevatorPart> rudders = readList(vehicleId, json.getAsJsonObject().get("rudder_parts"), "rudder_parts", ElevatorPart.RUDDER_CODEC);
+		if (!elevators.isEmpty() || !rudders.isEmpty()) {
+			values.put(vehicleId, new Surfaces(elevators, rudders));
 		}
-		ElevatorPart.CODEC.listOf().parse(JsonOps.INSTANCE, list)
-				.resultOrPartial(error -> LOGGER.warn("Invalid elevator_parts in {}: {}", vehicleId, error))
-				.filter(read -> !read.isEmpty())
-				.ifPresent(read -> values.put(vehicleId, List.copyOf(read)));
 	}
 
-	static Map<Identifier, List<ElevatorPart>> newMap() {
+	private static List<ElevatorPart> readList(Identifier vehicleId, JsonElement list, String key, com.mojang.serialization.Codec<ElevatorPart> codec) {
+		if (list == null) {
+			return List.of();
+		}
+		return codec.listOf().parse(JsonOps.INSTANCE, list)
+				.resultOrPartial(error -> LOGGER.warn("Invalid {} in {}: {}", key, vehicleId, error))
+				.map(List::copyOf)
+				.orElse(List.of());
+	}
+
+	static Map<Identifier, Surfaces> newMap() {
 		return new HashMap<>();
 	}
 }

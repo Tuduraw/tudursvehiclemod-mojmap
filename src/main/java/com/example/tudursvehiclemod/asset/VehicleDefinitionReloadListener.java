@@ -35,8 +35,8 @@ public class VehicleDefinitionReloadListener implements SimpleSynchronousResourc
 	private Map<Identifier, Float> bellyOffsets = BellyLandingOffsets.newMap();
 	/** The status effect chance multipliers read during the current reload (StatusEffectChances), by vehicle id. */
 	private Map<Identifier, Float> statusChances = StatusEffectChances.newMap();
-	/** The elevators read during the current reload (ElevatorParts), by vehicle id. */
-	private Map<Identifier, java.util.List<ElevatorPart>> elevators = ElevatorParts.newMap();
+	/** The elevators and rudders read during the current reload (ElevatorParts), by vehicle id. */
+	private Map<Identifier, ElevatorParts.Surfaces> elevators = ElevatorParts.newMap();
 
 	@Override
 	public void onResourceManagerReload(ResourceManager manager) {
@@ -114,7 +114,7 @@ public class VehicleDefinitionReloadListener implements SimpleSynchronousResourc
 	}
 
 	/** Reads data/&lt;namespace&gt;/vehicles/**.json from a plain directory (a mod root or an addon folder). Never throws. */
-	private static void loadVehiclesDir(String namespace, Path vehiclesDir, Map<Identifier, VehicleDefinition> loaded, Map<Identifier, java.util.List<DamageZone>> zones, Map<Identifier, Float> bellyOffsets, Map<Identifier, Float> statusChances, Map<Identifier, java.util.List<ElevatorPart>> elevators) {
+	private static void loadVehiclesDir(String namespace, Path vehiclesDir, Map<Identifier, VehicleDefinition> loaded, Map<Identifier, java.util.List<DamageZone>> zones, Map<Identifier, Float> bellyOffsets, Map<Identifier, Float> statusChances, Map<Identifier, ElevatorParts.Surfaces> elevators) {
 		if (!Files.isDirectory(vehiclesDir)) {
 			return;
 		}
