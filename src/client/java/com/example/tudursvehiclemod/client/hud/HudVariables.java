@@ -99,7 +99,7 @@ public final class HudVariables {
 			vars.put("stick_x", stickX);
 			vars.put("stick_y", stickY);
 		} else {
-			vars.put("stick_x", (double) vehicle.getSyncedSidewaysInput());
+			vars.put("stick_x", (double) vehicle.tudursvehiclemod$getVisualSidewaysInput());
 			vars.put("stick_y", (double) vehicle.getSyncedThrottleInput());
 		}
 

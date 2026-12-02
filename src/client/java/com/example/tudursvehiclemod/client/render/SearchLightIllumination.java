@@ -73,9 +73,9 @@ public final class SearchLightIllumination {
 		// Deliberately throttles ONLY the overlay collection. The cone/point-light snapshots below are rebuilt every tick regardless: they are a handful of small records, they drive the ACTUAL lighting the mixins query, and delaying them would make a moving beam's own illumination visibly lag its own drawn shape.
 		int overlayInterval = Math.max(1, config == null ? 1 : config.searchLightBlockOverlayIntervalTicks);
 		boolean recomputeOverlays = (tudursvehiclemod$overlayIntervalCounter++ % overlayInterval) == 0;
-		java.util.Set<net.minecraft.world.level.ChunkPos> touchedChunks = chunkRebuildMode ? new java.util.HashSet<>() : null;
-		// Its own single chunk is scheduled unconditionally, separately from touchedChunks above (which stays gated to "dynamic_light" for the cone's own much larger sweep). One extra chunk per lit search light, regardless of mode, is exactly the negligible cost the direct request anticipated.
-		java.util.Set<net.minecraft.world.level.ChunkPos> originChunks = new java.util.HashSet<>();
+		// The sections (SectionPos.asLong()) the beams' axes pass through - "dynamic_light" only.
+		java.util.Set<Long> touchedChunks = chunkRebuildMode ? new java.util.HashSet<>() : null;
+		Vec3 cameraPos = client.gameRenderer.getMainCamera().position();
 		for (var entity : client.level.entitiesForRendering()) {
 			// A destroyed vehicle's own entity lingers for a while before despawning (see AbstractVehicleEntity's own tudursvehiclemod$isDestroyed() doc), and this check previously asked only whether the light's own switch was on - which it still is, since nothing turns it off on destruction. Checked here rather than by forcing the switch off on death, so a vehicle that is somehow repaired/restored resumes with its own light in whatever state the player actually left it.
 			if (!(entity instanceof AbstractVehicleEntity vehicle) || vehicle.tudursvehiclemod$isDestroyed()
@@ -91,10 +91,8 @@ public final class SearchLightIllumination {
 				double dirX = -Mth.sin(yawRad) * Mth.cos(pitchRad);
 				double dirY = -Mth.sin(pitchRad);
 				double dirZ = Mth.cos(yawRad) * Mth.cos(pitchRad);
-				Vec3 origin = new Vec3(
-						vehicle.getX() + light.pivotX(),
-						vehicle.getY() + light.pivotY(),
-						vehicle.getZ() + light.pivotZ());
+				// The pivot is in the model's own frame: it turns, tilts and scales with the vehicle, and moves with a toggle part it's a child of - as the renderer places it.
+				Vec3 origin = vehicle.tudursvehiclemod$getModelPointWorld(light.part(), light.pivotX(), light.pivotY(), light.pivotZ(), 1.0f);
 				Vec3 direction = new Vec3(dirX, dirY, dirZ).normalize();
 				// endRadius over length is the cone's own tangent, so this is its own half-angle - taken as a cosine here because getLightLevelAt() compares against a dot product, which avoids an acos() per queried position.
 				double halfAngle = Math.atan2(light.endRadius(), Math.max(0.0001f, light.length()));
@@ -108,12 +106,11 @@ public final class SearchLightIllumination {
 				cones.add(new ActiveCone(origin, direction,
 						effectiveLength, Math.cos(halfAngle), brightness));
 
-				// See this method's own doc on originChunks for why this fires regardless of searchLightMode.
+				// A light at the origin itself - entities in either searchLightMode, the terrain in "dynamic_light" (tudursvehiclemod$applyPointLightRebuild()).
 				if (pointLights == null) {
 					pointLights = new ArrayList<>();
 				}
 				pointLights.add(new ActivePointLight(origin, SEARCH_LIGHT_ORIGIN_POINT_LIGHT_RADIUS, brightness));
-				originChunks.add(new net.minecraft.world.level.ChunkPos(net.minecraft.core.BlockPos.containing(origin)));
 
 				// Tracks which chunks this ONE beam's own axis actually passes through, up to wherever it hit (or its own full length, if it hit nothing) - see tudursvehiclemod$applyChunkRebuild()'s own doc for how this feeds the actual rebuild requests. Steps along the ray rather than sweeping the whole cone volume, at a fraction of the cost - a beam lights along that same axis, so the chunks it crosses are the ones that matter regardless of the cone's own width.
 				//
@@ -127,7 +124,7 @@ public final class SearchLightIllumination {
 					double reach = hit.getType() == HitResult.Type.BLOCK ? origin.distanceTo(hit.getLocation()) : effectiveLength;
 					for (double travelled = 0; travelled <= reach; travelled += 8.0) {
 						Vec3 samplePos = origin.add(direction.scale(travelled));
-						touchedChunks.add(new net.minecraft.world.level.ChunkPos(net.minecraft.core.BlockPos.containing(samplePos)));
+						touchedChunks.add(net.minecraft.core.SectionPos.asLong(net.minecraft.core.BlockPos.containing(samplePos)));
 					}
 				}
 
@@ -155,17 +152,41 @@ public final class SearchLightIllumination {
 					|| !vehicle.tudursvehiclemod$areNavLightsOn()) {
 				continue;
 			}
+			// The surfaces around the lights take their colour (block overlays, in either searchLightMode - the light level the terrain and entities take is colourless), only near the camera.
+			boolean navOverlays = recomputeOverlays && vehicle.distanceToSqr(cameraPos) <= NAV_LIGHT_OVERLAY_MAX_DISTANCE * NAV_LIGHT_OVERLAY_MAX_DISTANCE;
+			List<BlockOverlay> navOverlayList = null;
 			for (var navLight : vehicle.getDefinition().navLightParts()) {
-				Vec3 position = new Vec3(
-						vehicle.getX() + navLight.pivotX(),
-						vehicle.getY() + navLight.pivotY(),
-						vehicle.getZ() + navLight.pivotZ());
-				float brightness = ((navLight.colorArgb() >>> 24) & 0xFF) / 255f * tudursvehiclemod$brightnessMultiplier();
+				int alpha = (navLight.colorArgb() >>> 24) & 0xFF;
+				if (alpha == 0) {
+					continue;
+				}
+				// The pivot is in the model's own frame (see the search light origin above): it turns with the vehicle.
+				Vec3 position = vehicle.tudursvehiclemod$getModelPointWorld(navLight.part(), navLight.pivotX(), navLight.pivotY(), navLight.pivotZ(), 1.0f);
+				float brightness = alpha / 255f * tudursvehiclemod$brightnessMultiplier();
 				if (pointLights == null) {
 					pointLights = new ArrayList<>();
 				}
 				pointLights.add(new ActivePointLight(position, SEARCH_LIGHT_ORIGIN_POINT_LIGHT_RADIUS, brightness));
-				originChunks.add(new net.minecraft.world.level.ChunkPos(net.minecraft.core.BlockPos.containing(position)));
+				if (navOverlays) {
+					navOverlayList = tudursvehiclemod$collectPointLightOverlays(client, position, SEARCH_LIGHT_ORIGIN_POINT_LIGHT_RADIUS,
+							navLight.colorArgb() & 0xFFFFFF, brightness * tudursvehiclemod$blockBrightnessMultiplier() * NAV_LIGHT_OVERLAY_STRENGTH, navOverlayList);
+				}
+			}
+			if (navOverlayList != null && !navOverlayList.isEmpty()) {
+				if (overlaysByVehicle == null) {
+					overlaysByVehicle = new java.util.HashMap<>();
+				}
+				List<BlockOverlay> existing = overlaysByVehicle.get(vehicle);
+				if (existing == null) {
+					overlaysByVehicle.put(vehicle, navOverlayList);
+				} else {
+					for (BlockOverlay overlay : navOverlayList) {
+						if (existing.size() >= SEARCH_LIGHT_MAX_TOTAL_OVERLAYS) {
+							break;
+						}
+						existing.add(overlay);
+					}
+				}
 			}
 		}
 		// Tracer rounds and burning illumination rounds (entity.projectile.VehicleProjectileEntity, asset.WeaponEffects).
@@ -173,7 +194,6 @@ public final class SearchLightIllumination {
 		List<ActiveFlare> flares = null;
 		java.util.Set<Long> flareSections = new java.util.HashSet<>();
 		long flareSignature = 0;
-		Vec3 cameraPos = client.gameRenderer.getMainCamera().position();
 		for (var entity : client.level.entitiesForRendering()) {
 			if (!(entity instanceof com.example.tudursvehiclemod.entity.projectile.VehicleProjectileEntity round)) {
 				continue;
@@ -231,8 +251,8 @@ public final class SearchLightIllumination {
 			}
 		}
 
-		// Per the same direct request as originChunks' own doc: scheduled unconditionally, separately from the "dynamic_light"-gated touchedChunks/applyChunkRebuild pairing above - a search light's own origin point (and now nav lights too) always uses real lighting regardless of searchLightMode, so it needs its own always-on rebuild scheduling rather than piggybacking on the cone's own mode-gated one.
-		tudursvehiclemod$applyOriginChunkRebuild(originChunks);
+		// A search light's own origin point and the nav lights light the terrain in "dynamic_light" mode (WorldRendererLightmapMixin) - their sections are rebuilt as they move. In "beam" mode the terrain doesn't take them (that mode never waits on chunk rebuilds; the nav lights' colour reaches the surfaces as block overlays instead) - an empty list there rebuilds whatever "dynamic_light" lit last, back to dark.
+		tudursvehiclemod$applyPointLightRebuild(client, chunkRebuildMode ? activePointLights : List.of());
 
 		if (chunkRebuildMode && config != null) {
 			tudursvehiclemod$applyChunkRebuild(touchedChunks, config.searchLightChunkRebuildIntervalTicks);
@@ -244,21 +264,22 @@ public final class SearchLightIllumination {
 	 * Throttled by tickCounter, matching MortarMarkerRenderer's own established pattern for the same reason: requesting a rebuild every single tick would keep the chunk builder permanently behind for any beam with real range.
 	 *
 	 * Rebuilds BOTH this tick's own touched chunks AND whatever the beam(s) touched LAST time but not this time - that second set is what actually lets an area a beam has swept past return to its own true vanilla darkness rather than staying stuck bright (the concern a direct report raised about the earlier, ruled-out always-on chunk-rebuild approach: "明るさや暗さが周囲と一致しないまま残存してしまう不具合"). Re-rebuilding a chunk the mixins no longer claim anything brighter in naturally recomputes it back down. */
-	private static void tudursvehiclemod$applyChunkRebuild(java.util.Set<net.minecraft.world.level.ChunkPos> touchedChunks, int intervalTicks) {
+	private static void tudursvehiclemod$applyChunkRebuild(java.util.Set<Long> touchedChunks, int intervalTicks) {
 		tudursvehiclemod$chunkRebuildTickCounter++;
 		if (tudursvehiclemod$chunkRebuildTickCounter % Math.max(1, intervalTicks) != 0) {
 			return;
 		}
-		java.util.Set<net.minecraft.world.level.ChunkPos> toRebuild = new java.util.HashSet<>(touchedChunks);
+		java.util.Set<Long> toRebuild = new java.util.HashSet<>(touchedChunks);
 		toRebuild.addAll(tudursvehiclemod$previouslyTouchedChunks);
 		var world = Minecraft.getInstance().level;
 		if (world == null) {
 			tudursvehiclemod$previouslyTouchedChunks = touchedChunks;
 			return;
 		}
-		for (net.minecraft.world.level.ChunkPos chunkPos : toRebuild) {
-			// A single representative column per chunk is enough: scheduleBlockRenders() marks the whole containing render-chunk column dirty, it does not rebuild only the one block given - see WorldRenderer's own doc for that method.
-			world.setSectionDirtyWithNeighbors(chunkPos.getMinBlockX(), world.getMinY(), chunkPos.getMinBlockZ());
+		for (long section : toRebuild) {
+			// Each section along the beam's axis with its neighbours - SECTION coordinates (this used to pass block coordinates, which marked sections sixteen times farther out and left the lit ones alone).
+			net.minecraft.core.SectionPos pos = net.minecraft.core.SectionPos.of(section);
+			world.setSectionDirtyWithNeighbors(pos.x(), pos.y(), pos.z());
 		}
 		tudursvehiclemod$previouslyTouchedChunks = touchedChunks;
 	}
@@ -269,20 +290,66 @@ public final class SearchLightIllumination {
 	/** Per-call throttle for tudursvehiclemod$applyChunkRebuild() - see that method's own doc. */
 	private static int tudursvehiclemod$chunkRebuildTickCounter = 0;
 
-	/** A search light's own origin (and now nav lights too) always use DynamicLight's own real lighting regardless of searchLightMode, since the lit area is a single point: the same un-light-what-was-left-behind pattern tudursvehiclemod$applyChunkRebuild() uses, but UNCONDITIONAL - no "dynamic_light" gate, and no interval throttle, since a handful of single-point light sources is cheap enough to rebuild every tick without needing to be throttled the way the cone's own much larger sweep does. */
-	private static void tudursvehiclemod$applyOriginChunkRebuild(java.util.Set<net.minecraft.world.level.ChunkPos> touchedChunks) {
-		java.util.Set<net.minecraft.world.level.ChunkPos> toRebuild = new java.util.HashSet<>(touchedChunks);
-		toRebuild.addAll(tudursvehiclemod$previouslyTouchedOriginChunks);
-		var world = Minecraft.getInstance().level;
+	/** Rebuilds the sections the point lights (search light origins, nav lights) reach, so the terrain takes their light in ("dynamic_light" mode, WorldRendererLightmapMixin). Only the sections within a light's radius that hold any blocks (an airborne aircraft's lights rebuild nothing), only when something changed - a light moved to another block, brightened or dimmed a level, appeared or went out - and at most every POINT_LIGHT_REBUILD_INTERVAL_TICKS while they keep moving. The sections lit last time and not now are rebuilt too, back to dark. */
+	private static void tudursvehiclemod$applyPointLightRebuild(Minecraft client, List<ActivePointLight> lights) {
+		tudursvehiclemod$pointLightRebuildTickCounter++;
+		var world = client.level;
 		if (world == null) {
-			tudursvehiclemod$previouslyTouchedOriginChunks = touchedChunks;
 			return;
 		}
-		for (net.minecraft.world.level.ChunkPos chunkPos : toRebuild) {
-			world.setSectionDirtyWithNeighbors(chunkPos.getMinBlockX(), world.getMinY(), chunkPos.getMinBlockZ());
+		long signature = lights.size();
+		for (ActivePointLight light : lights) {
+			signature = signature * 31 + net.minecraft.core.BlockPos.containing(light.position()).asLong() * 16 + Math.round(Math.min(1f, light.brightness()) * 15);
 		}
-		tudursvehiclemod$previouslyTouchedOriginChunks = touchedChunks;
+		if (signature == tudursvehiclemod$lastPointLightSignature) {
+			return;
+		}
+		if (tudursvehiclemod$pointLightRebuildTickCounter < POINT_LIGHT_REBUILD_INTERVAL_TICKS && !lights.isEmpty()) {
+			return;
+		}
+		java.util.Set<Long> sections = new java.util.HashSet<>();
+		for (ActivePointLight light : lights) {
+			// One block more than the radius: a block face just outside it samples its light at the air beside it, just inside.
+			double reach = light.radius() + 1.0;
+			Vec3 p = light.position();
+			int minX = net.minecraft.core.SectionPos.blockToSectionCoord(Mth.floor(p.x - reach));
+			int maxX = net.minecraft.core.SectionPos.blockToSectionCoord(Mth.floor(p.x + reach));
+			int minY = net.minecraft.core.SectionPos.blockToSectionCoord(Mth.floor(p.y - reach));
+			int maxY = net.minecraft.core.SectionPos.blockToSectionCoord(Mth.floor(p.y + reach));
+			int minZ = net.minecraft.core.SectionPos.blockToSectionCoord(Mth.floor(p.z - reach));
+			int maxZ = net.minecraft.core.SectionPos.blockToSectionCoord(Mth.floor(p.z + reach));
+			for (int x = minX; x <= maxX; x++) {
+				for (int z = minZ; z <= maxZ; z++) {
+					if (!world.hasChunk(x, z)) {
+						continue;
+					}
+					var chunk = world.getChunk(x, z);
+					for (int y = minY; y <= maxY; y++) {
+						int index = world.getSectionIndexFromSectionY(y);
+						if (index < 0 || index >= chunk.getSectionsCount() || chunk.getSection(index).hasOnlyAir()) {
+							continue;
+						}
+						sections.add(net.minecraft.core.SectionPos.asLong(x, y, z));
+					}
+				}
+			}
+		}
+		java.util.Set<Long> toRebuild = new java.util.HashSet<>(sections);
+		toRebuild.addAll(tudursvehiclemod$previousPointLightSections);
+		for (long section : toRebuild) {
+			net.minecraft.core.SectionPos pos = net.minecraft.core.SectionPos.of(section);
+			client.levelRenderer.setSectionDirty(pos.x(), pos.y(), pos.z());
+		}
+		tudursvehiclemod$previousPointLightSections = sections;
+		tudursvehiclemod$lastPointLightSignature = signature;
+		tudursvehiclemod$pointLightRebuildTickCounter = 0;
 	}
+
+	/** At most this often (ticks) while the point lights keep moving - a taxiing vehicle's lights trail by at most this much. */
+	private static final int POINT_LIGHT_REBUILD_INTERVAL_TICKS = 4;
+	private static int tudursvehiclemod$pointLightRebuildTickCounter;
+	private static long tudursvehiclemod$lastPointLightSignature;
+	private static java.util.Set<Long> tudursvehiclemod$previousPointLightSections = java.util.Set.of();
 
 	/** Rebuilds the sections burning flares light (asset.WeaponEffects), so the terrain takes their light in (WorldRendererLightmapMixin) - in either searchLightMode, since a flare lights a wide area that the "beam" mode's block overlays couldn't cover well. Only when something changed - a flare moved to another block, brightened or dimmed a level, appeared or went out - and at most every FLARE_REBUILD_INTERVAL_TICKS: a flare drifts down about a block a second, so this rebuilds about once a second while one burns. The sections lit last time and not now are rebuilt too, back to dark, as the beams' own are. */
 	private static void tudursvehiclemod$applyFlareChunkRebuild(java.util.Set<Long> sections, long signature) {
@@ -314,6 +381,67 @@ public final class SearchLightIllumination {
 	private static long tudursvehiclemod$lastFlareSignature;
 	private static java.util.Set<Long> tudursvehiclemod$previousFlareSections = java.util.Set.of();
 
+	private static int tudursvehiclemod$pointLightLevel(ActivePointLight pointLight, Vec3 pos) {
+		double distance = pos.distanceTo(pointLight.position());
+		if (distance > pointLight.radius()) {
+			return 0;
+		}
+		double falloff = 1.0 - (distance / pointLight.radius());
+		return Mth.clamp((int) Math.round(MAX_SEARCH_LIGHT_LEVEL * falloff * pointLight.brightness()), 0, MAX_SEARCH_LIGHT_LEVEL);
+	}
+
+	/** A nav light's colour on the surfaces around it, in either searchLightMode - the light level itself is colourless (vanilla's lightmap has no colour). Rays in every direction (a Fibonacci sphere) out to range; the first opaque full block or fluid each meets is overlaid in rgb, fading with distance, as a search light's beam does (then diffused a little, the same way). */
+	private static List<BlockOverlay> tudursvehiclemod$collectPointLightOverlays(Minecraft client, Vec3 origin, double range, int rgb, float brightness, List<BlockOverlay> into) {
+		List<BlockOverlay> result = into;
+		int ownFirstIndex = result == null ? 0 : result.size();
+		java.util.Set<Long> seen = new java.util.HashSet<>();
+		for (int i = 0; i < NAV_LIGHT_OVERLAY_RAYS; i++) {
+			double y = 1.0 - 2.0 * (i + 0.5) / NAV_LIGHT_OVERLAY_RAYS;
+			double ring = Math.sqrt(Math.max(0.0, 1.0 - y * y));
+			double angle = i * SEARCH_LIGHT_GOLDEN_ANGLE_RADIANS;
+			Vec3 target = origin.add(Math.cos(angle) * ring * range, y * range, Math.sin(angle) * ring * range);
+			BlockHitResult hit = client.level.clip(new ClipContext(origin, target,
+					ClipContext.Block.COLLIDER, ClipContext.Fluid.ANY, net.minecraft.world.phys.shapes.CollisionContext.empty()));
+			if (hit.getType() != HitResult.Type.BLOCK) {
+				continue;
+			}
+			net.minecraft.core.BlockPos pos = hit.getBlockPos();
+			if (!seen.add(pos.asLong())) {
+				continue;
+			}
+			net.minecraft.world.level.block.state.BlockState hitState = client.level.getBlockState(pos);
+			if (client.level.getFluidState(pos).isEmpty()
+					&& (hitState.isAir() || !hitState.canOcclude() || !hitState.isCollisionShapeFullBlock(client.level, pos))) {
+				continue;
+			}
+			double distance = origin.distanceTo(hit.getLocation());
+			if (distance > range) {
+				continue;
+			}
+			// Fading as the square of what's left of the range - the farthest surfaces, where the rays are sparsest, only faintly.
+			float left = (float) (1.0 - distance / range);
+			int alpha = (int) Math.round(255 * Math.min(1.0f, brightness * left * left));
+			if (alpha <= 0) {
+				continue;
+			}
+			if (result == null) {
+				result = new ArrayList<>();
+			}
+			if (result.size() >= SEARCH_LIGHT_MAX_TOTAL_OVERLAYS) {
+				break;
+			}
+			result.add(new BlockOverlay(pos, (alpha << 24) | rgb));
+		}
+		return tudursvehiclemod$diffuseOverlays(client, result, ownFirstIndex, rgb);
+	}
+
+	/** Rays per nav light for its coloured overlays - short ones (its radius is small), enough to meet most surfaces near it (diffusion bridges the rest). */
+	private static final int NAV_LIGHT_OVERLAY_RAYS = 320;
+	/** How strongly a nav light colours the surfaces near it, against its own light brightness (the search light's brightness setting times the colour's alpha) - a small lamp tints, it doesn't paint. */
+	private static final float NAV_LIGHT_OVERLAY_STRENGTH = 0.1f;
+	/** Vehicles beyond this distance from the camera (blocks) get no nav light overlays - too small to see, and each costs rays. */
+	private static final double NAV_LIGHT_OVERLAY_MAX_DISTANCE = 96.0;
+
 	/** The burning flares' light alone (asset.WeaponEffects) - what the terrain takes in "beam" mode, where the search lights' cones don't light it (WorldRendererLightmapMixin). */
 	public static int getFlareLightLevelAt(Vec3 pos) {
 		int best = 0;
@@ -328,14 +456,12 @@ public final class SearchLightIllumination {
 		return best;
 	}
 
-	/** What tudursvehiclemod$applyOriginChunkRebuild() touched on its own last actual run - see that method's own doc for why this is what lets a chunk an origin/nav point light has left un-light itself. Starts empty, matching tudursvehiclemod$previouslyTouchedChunks's own doc for the identical reason. */
-	private static java.util.Set<net.minecraft.world.level.ChunkPos> tudursvehiclemod$previouslyTouchedOriginChunks = java.util.Set.of();
 
 	/** A search light's own origin (and nav lights) are lit as simple point lights - see ActivePointLight's own doc: how far a point light's own falloff reaches. A single block's own worth of light spilling into its immediate surroundings is what "a small fixture on the vehicle's own body glows" actually looks like - wide enough to read as a genuine light source, narrow enough to stay a point rather than growing its own cone-sized footprint. */
 	private static final double SEARCH_LIGHT_ORIGIN_POINT_LIGHT_RADIUS = 6.0;
 
 	/** What tudursvehiclemod$applyChunkRebuild() touched on its own last actual run - see that method's own doc for why this is what lets a chunk a beam has left un-light itself. Starts empty, which is correct: there is nothing to un-light before any beam has ever run in chunk_rebuild mode. */
-	private static java.util.Set<net.minecraft.world.level.ChunkPos> tudursvehiclemod$previouslyTouchedChunks = java.util.Set.of();
+	private static java.util.Set<Long> tudursvehiclemod$previouslyTouchedChunks = java.util.Set.of();
 
 
 	/** One block to draw a coloured overlay onto, with the intensity already resolved for its own distance.
@@ -605,13 +731,7 @@ public final class SearchLightIllumination {
 			best = Math.max(best, level);
 		}
 		for (ActivePointLight pointLight : pointLights) {
-			double distance = pos.distanceTo(pointLight.position());
-			if (distance > pointLight.radius()) {
-				continue;
-			}
-			double falloff = 1.0 - (distance / pointLight.radius());
-			int level = Mth.clamp((int) Math.round(MAX_SEARCH_LIGHT_LEVEL * falloff * pointLight.brightness()), 0, MAX_SEARCH_LIGHT_LEVEL);
-			best = Math.max(best, level);
+			best = Math.max(best, tudursvehiclemod$pointLightLevel(pointLight, pos));
 		}
 		for (ActiveCone cone : cones) {
 			Vec3 toPos = pos.subtract(cone.origin());

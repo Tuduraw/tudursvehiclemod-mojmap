@@ -61,6 +61,10 @@ public class TvmTestClient implements ClientModInitializer {
 			fxRideTick(client);
 			return;
 		}
+		if ("nav".equals(System.getProperty("tvmtest.fxscene"))) {
+			navTick(client);
+			return;
+		}
 		if (fxTicks < 0) {
 			boolean near = false;
 			for (var e : client.world.getEntities()) {
@@ -102,6 +106,51 @@ public class TvmTestClient implements ClientModInitializer {
 			net.minecraft.client.util.ScreenshotRecorder.saveScreenshot(client.runDirectory, name, client.getFramebuffer(), 1, text -> TvmTest.LOG.info("[tvmtest] FXSCENE screenshot {}", name));
 		}
 		if (fxTicks >= (wingMode ? 180 : 520)) {
+			client.scheduleStop();
+		}
+	}
+
+	/** -Dtvmtest.fxscene=nav (/tvmtest navshow, not riding): -Dtvmtest.navmode sets searchLightMode (beam by default). Once the aircraft is near, every 10 ticks logs ("NAVSHOW") its yaw, the left/right input this client sees (tudursvehiclemod$getVisualSidewaysInput(): the server's, synced) and the steering_wheel_parts' angle, and per nav light where it is, the light level entities take there and at the unturned pivot the lights used to be at, and the coloured overlays; screenshots fx-nav-<mode>-<tick>.png at 30, 90, 170, 270 and 400; quits at 430. */
+	void navTick(MinecraftClient client) {
+		com.example.tudursvehiclemod.entity.AircraftEntity plane = null;
+		for (var e : client.world.getEntities()) {
+			if (e instanceof com.example.tudursvehiclemod.entity.AircraftEntity a && e.distanceTo(client.player) < 60) {
+				plane = a;
+			}
+		}
+		if (plane == null) {
+			return;
+		}
+		String mode = System.getProperty("tvmtest.navmode", "beam");
+		if (fxTicks < 0) {
+			fxTicks = 0;
+			com.example.tudursvehiclemod.client.VehicleModClient.getConfig().searchLightMode = mode;
+			client.options.hudHidden = true;
+		}
+		fxTicks++;
+		if (fxTicks % 10 == 0) {
+			StringBuilder steer = new StringBuilder();
+			for (var part : plane.getDefinition().steeringWheelParts()) {
+				org.joml.Quaternionf q = plane.tudursvehiclemod$getSteeringWheelRotation(part, 1f);
+				double angle = Math.toDegrees(2 * Math.acos(Math.min(1.0, Math.abs(q.w)))) * Math.signum(q.x + q.y + q.z);
+				steer.append(part.part()).append('=').append(Math.round(angle * 10) / 10.0).append(' ');
+			}
+			StringBuilder lights = new StringBuilder();
+			for (var light : plane.getDefinition().navLightParts()) {
+				net.minecraft.util.math.Vec3d at = plane.tudursvehiclemod$getModelPointWorld(light.part(), light.pivotX(), light.pivotY(), light.pivotZ(), 1f);
+				net.minecraft.util.math.Vec3d old = plane.getEntityPos().add(light.pivotX(), light.pivotY(), light.pivotZ());
+				lights.append(light.part()).append(" at=(").append(Math.round((at.x - plane.getX()) * 100) / 100.0).append(", ").append(Math.round((at.z - plane.getZ()) * 100) / 100.0)
+						.append(") light=").append(com.example.tudursvehiclemod.client.render.SearchLightIllumination.getEntityLightLevelAt(at))
+						.append(" lightAtOld=").append(com.example.tudursvehiclemod.client.render.SearchLightIllumination.getEntityLightLevelAt(old)).append(' ');
+			}
+			TvmTest.LOG.info("[tvmtest] NAVSHOW t={} yaw={} lit={} input={} steer: {}lights: {}overlays={}", fxTicks, Math.round(plane.getYaw()), plane.tudursvehiclemod$areNavLightsOn(),
+					plane.tudursvehiclemod$getVisualSidewaysInput(), steer, lights, com.example.tudursvehiclemod.client.render.SearchLightIllumination.getBlockOverlays(plane).size());
+		}
+		if (fxTicks == 30 || fxTicks == 90 || fxTicks == 170 || fxTicks == 270 || fxTicks == 400) {
+			String name = "fx-nav-" + mode + "-" + fxTicks + ".png";
+			net.minecraft.client.util.ScreenshotRecorder.saveScreenshot(client.runDirectory, name, client.getFramebuffer(), 1, text -> TvmTest.LOG.info("[tvmtest] NAVSHOW screenshot {}", name));
+		}
+		if (fxTicks >= 430) {
 			client.scheduleStop();
 		}
 	}

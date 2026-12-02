@@ -123,6 +123,16 @@ public class VehicleRenderState extends EntityRenderState {
 	/** One entry per SearchLightPart that's currently ON, with everything renderSearchLightBeams() needs already resolved this frame - see LightBeam's own doc for why the world-space direction (rather than the raw definition + a live re-derivation at render time) is what gets carried here. Empty whenever this vehicle's own search light is off, or it has none defined - a no-op for every vehicle without one, costing nothing beyond this now-unused empty list. */
 	public java.util.List<LightBeam> activeSearchLightBeams = java.util.List.of();
 
+	/** nav_light_parts are lit now (their switch on, the vehicle not destroyed): their lamp groups are drawn full bright, with navLightGlows. */
+	public boolean navLightsLit;
+	/** The groups of nav_light_parts the renderer draws itself (left out of the static body). */
+	public java.util.List<String> navLightGroups = java.util.List.of();
+	/** One coloured glow per lit nav light (colour alpha above 0) - see NavLightGlow. */
+	public java.util.List<NavLightGlow> navLightGlows = java.util.List.of();
+
+	/** A lit nav light's glow: where it is (offset from the entity's position - the body frame offset included - in world axes, the pivot turned with the vehicle) and its colour. */
+	public record NavLightGlow(double offsetX, double offsetY, double offsetZ, int colorArgb) {}
+
 	/** This vehicle's own current block overlays - see SearchLightIllumination.BlockOverlay's own doc. */
 	public java.util.List<SearchLightIllumination.BlockOverlay> activeBlockOverlays = java.util.List.of();
 

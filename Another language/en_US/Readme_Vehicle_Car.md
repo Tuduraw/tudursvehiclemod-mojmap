@@ -100,6 +100,9 @@ Fields for each element:
     rotation axis
   - `max_angle` (default `130.0`): the rotation angle (degrees) at
     maximum steering
+- The left/right input is synced to the other players, so the steering
+  wheel (or an aileron or control stick moved by this part) and the
+  `wheel_parts`' steering move for everyone, not only the driver
 - **Example**:
   ```json
   "steering_wheel_parts": [

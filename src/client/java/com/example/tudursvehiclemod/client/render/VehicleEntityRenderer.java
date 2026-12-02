@@ -272,15 +272,34 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 			java.util.List<VehicleRenderState.LightBeam> beams = new java.util.ArrayList<>(def.searchLightParts().size());
 			for (var light : def.searchLightParts()) {
 				float[] worldAim = entity.tudursvehiclemod$getSearchLightWorldAim(light, tickProgress);
+				// The cone is drawn before the body's rotation (it's aimed in world axes), so its apex is the pivot turned, tilted and scaled with the vehicle - from the render origin, which already has the body frame offset.
+				net.minecraft.world.phys.Vec3 apex = entity.tudursvehiclemod$getModelPointOffset(light.part(), light.pivotX(), light.pivotY(), light.pivotZ(), tickProgress)
+						.subtract(state.bodyFrameOffset);
 				beams.add(new VehicleRenderState.LightBeam(
-						light.pivotX(), light.pivotY(), light.pivotZ(),
+						apex.x, apex.y, apex.z,
 						worldAim[0], worldAim[1],
 						light.startColorArgb(), light.endColorArgb(),
 						light.length(), light.endRadius()));
 			}
 			state.activeSearchLightBeams = beams;
-			// Now fully superseded by block overlays (confirmed unrelated to the still-needed beam cone guide).
-			state.activeBlockOverlays = com.example.tudursvehiclemod.client.render.SearchLightIllumination.getBlockOverlays(entity);
+		}
+		// Now fully superseded by block overlays (confirmed unrelated to the still-needed beam cone guide). The nav lights' coloured overlays too (SearchLightIllumination), whether or not the search light is on.
+		state.activeBlockOverlays = com.example.tudursvehiclemod.client.render.SearchLightIllumination.getBlockOverlays(entity);
+		// nav_light_parts: lamps full bright and a glow in their colour while they're on.
+		state.navLightGroups = def.navLightParts().isEmpty() ? java.util.List.of() : def.navLightParts().stream().map(com.example.tudursvehiclemod.asset.NavLightPart::part).toList();
+		state.navLightsLit = !def.navLightParts().isEmpty() && !entity.tudursvehiclemod$isDestroyed() && entity.tudursvehiclemod$areNavLightsOn();
+		if (state.navLightsLit) {
+			java.util.List<VehicleRenderState.NavLightGlow> glows = new java.util.ArrayList<>(def.navLightParts().size());
+			for (var navLight : def.navLightParts()) {
+				if (((navLight.colorArgb() >>> 24) & 0xFF) == 0) {
+					continue;
+				}
+				net.minecraft.world.phys.Vec3 offset = entity.tudursvehiclemod$getModelPointOffset(navLight.part(), navLight.pivotX(), navLight.pivotY(), navLight.pivotZ(), tickProgress);
+				glows.add(new VehicleRenderState.NavLightGlow(offset.x, offset.y, offset.z, navLight.colorArgb()));
+			}
+			state.navLightGlows = glows;
+		} else {
+			state.navLightGlows = java.util.List.of();
 		}
 	}
 
@@ -301,6 +320,12 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 		}
 		if (!state.activeBlockOverlays.isEmpty()) {
 			tudursvehiclemod$renderBlockOverlays(state, matrices, queue);
+		}
+		// Lit nav lights' glows, facing the camera (in world axes, so before the body's rotation).
+		for (var glow : state.navLightGlows) {
+			ProjectileGlowRenderer.submitPointGlow(matrices, queue, cameraState,
+					glow.offsetX() - state.bodyFrameOffset.x, glow.offsetY() - state.bodyFrameOffset.y, glow.offsetZ() - state.bodyFrameOffset.z,
+					state.x + glow.offsetX(), state.y + glow.offsetY(), state.z + glow.offsetZ(), glow.colorArgb());
 		}
 		// CarEntity's own visual judder - see
 		// AbstractVehicleEntity's own getRenderYOffset() doc. Applied in
@@ -350,7 +375,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 			if (!state.linkedPartMatrices.isEmpty()) {
 				java.util.Set<String> ownParts = tudursvehiclemod$getOwnPartNames(state);
 				for (var entry : state.linkedPartMatrices.entrySet()) {
-					if (ownParts.contains(entry.getKey()) || state.customPartTransforms.containsKey(entry.getKey())) {
+					if (ownParts.contains(entry.getKey()) || state.customPartTransforms.containsKey(entry.getKey()) || state.navLightGroups.contains(entry.getKey())) {
 						continue;
 					}
 					ObjModel.Triangles partTriangles = model.getGroup(entry.getKey());
@@ -360,6 +385,26 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 					matrices.pushPose();
 					tudursvehiclemod$applyLinkedParent(state, entry.getKey(), matrices);
 					renderTriangles(queue, matrices, layer, partTriangles, light, tintColor);
+					matrices.popPose();
+				}
+			}
+
+			// nav_light_parts' lamps: full bright while lit (a lamp gives light rather than taking it), the vehicle's own light otherwise. A lamp that's also another part (a toggle part, a weapon part...) is drawn by that part's loop instead, as the part.
+			if (!state.navLightGroups.isEmpty()) {
+				java.util.Set<String> ownParts = tudursvehiclemod$getOwnPartNames(state);
+				int lampLight = state.navLightsLit ? net.minecraft.client.renderer.LightTexture.FULL_BRIGHT : light;
+				java.util.Set<String> drawn = new java.util.HashSet<>();
+				for (String group : state.navLightGroups) {
+					if (!drawn.add(group) || ownParts.contains(group) || state.customPartTransforms.containsKey(group)) {
+						continue;
+					}
+					ObjModel.Triangles partTriangles = model.getGroup(group);
+					if (partTriangles.isEmpty()) {
+						continue;
+					}
+					matrices.pushPose();
+					tudursvehiclemod$applyLinkedParent(state, group, matrices);
+					renderTriangles(queue, matrices, layer, partTriangles, lampLight, tintColor);
 					matrices.popPose();
 				}
 			}
@@ -707,6 +752,8 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 			}
 			// Groups moving with a toggle part (asset.PartLinks) - left out of the static body, drawn on their own.
 			names.addAll(state.linkedPartMatrices.keySet());
+			// nav_light_parts' lamps - drawn on their own (full bright while lit).
+			names.addAll(state.navLightGroups);
 			return names;
 		});
 	}

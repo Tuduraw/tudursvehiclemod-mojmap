@@ -1167,13 +1167,31 @@ Fields for each element:
 - **Format**: array of objects (default: empty array)
 - **Description**: An addition specific to this project. A simple
   fixed-point light source (for navigation lights) with no cone-shaped
-  spread or steering at all. Lit at all times as long as the vehicle
-  exists (unlike a searchlight, there's no on/off toggle). Each element:
-  - `part` (required): the target OBJ part's name
+  spread or steering at all. Lit while the lights switch (Alt + the
+  searchlight key, all lights together) is on and the vehicle isn't
+  destroyed. Each element:
+  - `part` (required): the lamp's OBJ part name. While lit, this part is
+    drawn full bright, whatever the light around it. Put it in a toggle
+    part's `child_parts` and the lamp and its light move with that part.
+    If it's the same group as another part entry (a toggle part, a weapon
+    part, ...), it's drawn as that part (not full bright)
   - `pivot_x`/`pivot_y`/`pivot_z` (required): the light source position
-  - `color_argb` (required, integer ARGB): the light's own color. Since
-    the alpha value represents brightness, setting it to `0` lets you
+    (model coordinates). It turns, tilts and scales with the vehicle
+    (its heading, attitude and `scale`)
+  - `color_argb` (required, integer ARGB): the light's own color - the RGB
+    is the color, the alpha the brightness. Setting it to `0` lets you
     keep the part present in the model without it actually being lit
+- **How it lights**:
+  - A glow in its color at the light source (a camera-facing bright spot
+    with a faint halo)
+  - The ground and block surfaces around it are tinted faintly in its
+    color (within about 6 blocks; only for vehicles within 96 blocks of
+    the camera), updated every `searchLightBlockOverlayIntervalTicks` like
+    a searchlight's lit surfaces
+  - Entities around it (and the terrain too, when the config's
+    `searchLightMode` is `dynamic_light`) are lit by Minecraft's light
+    level. Minecraft's light level has no color, so this light itself is
+    colorless (the color comes from the glow and the surface tint above)
 - **Example** (a red nav light at the left wingtip):
   ```json
   "nav_light_parts": [

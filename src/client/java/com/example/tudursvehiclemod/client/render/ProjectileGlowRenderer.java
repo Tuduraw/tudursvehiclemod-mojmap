@@ -131,6 +131,34 @@ public final class ProjectileGlowRenderer {
 		matrices.popPose();
 	}
 
+	/** A lit nav light's glow (VehicleEntityRenderer, asset.NavLightPart): a small bright core and a soft halo in its colour (the colour's alpha its strength), facing the camera. matrices at the render origin, in world axes; (x, y, z) from there to the light, (worldX, worldY, worldZ) the light in the world. Drawn a little towards the camera, so the halo isn't cut by the hull the lamp sits on. */
+	public static void submitPointGlow(PoseStack matrices, SubmitNodeCollector queue, CameraRenderState camera,
+			double x, double y, double z, double worldX, double worldY, double worldZ, int argb) {
+		int core = scaleColor(argb, 1f);
+		int halo = scaleColor(argb, NAV_HALO_STRENGTH);
+		Vector3f toCamera = new Vector3f((float) (camera.pos.x - worldX), (float) (camera.pos.y - worldY), (float) (camera.pos.z - worldZ));
+		float distance = toCamera.length();
+		if (distance > 1.0e-3f) {
+			toCamera.mul(Math.min(NAV_TOWARD_CAMERA, distance * 0.5f) / distance);
+		} else {
+			toCamera.zero();
+		}
+		matrices.pushPose();
+		matrices.translate(x + toCamera.x, y + toCamera.y, z + toCamera.z);
+		matrices.mulPose(camera.orientation);
+		queue.submitCustomGeometry(matrices, RenderTypes.eyes(GLOW_TEXTURE), (pose, consumer) -> {
+			billboard(pose, consumer, NAV_HALO_SIZE, halo);
+			billboard(pose, consumer, NAV_CORE_SIZE, core);
+		});
+		matrices.popPose();
+	}
+
+	/** A nav light's core and halo size (blocks), the halo's strength against the core, and how far towards the camera they're drawn (blocks). */
+	private static final float NAV_CORE_SIZE = 0.5f;
+	private static final float NAV_HALO_SIZE = 2.2f;
+	private static final float NAV_HALO_STRENGTH = 0.45f;
+	private static final float NAV_TOWARD_CAMERA = 0.35f;
+
 	/** A camera-facing square of the glow texture, size across, centred on the origin (matrices already turned to the camera). */
 	private static void billboard(PoseStack.Pose pose, VertexConsumer consumer, float size, int color) {
 		Matrix4f m = pose.pose();

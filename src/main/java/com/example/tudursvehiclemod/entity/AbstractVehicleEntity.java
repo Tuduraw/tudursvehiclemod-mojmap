@@ -525,6 +525,24 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 
 	public void setSyncedSidewaysInput(float value) {
 		this.syncedSidewaysInput = value;
+		if (this.level().isClientSide()) {
+			// The controlling client sets this every tick (VehicleModClient) - see tudursvehiclemod$getVisualSidewaysInput().
+			this.localSidewaysInputTick = this.tickCount;
+		} else {
+			this.entityData.set(SIDEWAYS_INPUT, value);
+		}
+	}
+
+	/** The client tick its own setSyncedSidewaysInput() was last called on - only the controlling client calls it every tick. */
+	private int localSidewaysInputTick = -100;
+
+	/** The left/right input as everyone should SEE it - for the parts it moves (wheel steering, steering_wheel_parts - which a pack may also use for ailerons or a control stick) and the HUD's stick_x. getSyncedSidewaysInput() is only right on the server and on the client controlling the vehicle (a plain field each sets itself); every other client reads the server's value, synced (SIDEWAYS_INPUT). The physics keep using getSyncedSidewaysInput(). */
+	public float tudursvehiclemod$getVisualSidewaysInput() {
+		if (this.level().isClientSide() && this.tickCount - this.localSidewaysInputTick > 2
+				&& this.externalMotionController == null && !this.entityData.get(GROUND_ROUTE_ACTIVE)) {
+			return this.entityData.get(SIDEWAYS_INPUT);
+		}
+		return this.getSyncedSidewaysInput();
 	}
 
 	/** See ThrottleInputPayload's own doc for why this exists instead of just reading PlayerEntity#forwardSpeed directly. A ground-route-following vehicle previously moved smoothly only for a riding-but-not-driving passenger's own client - see tudursvehiclemod$applyGroundWaypointAutopilotInputs()'s own doc for the full mechanism: while this vehicle's own GROUND_ROUTE_ACTIVE flag (synced) is true, returns the synced GROUND_AUTOPILOT_THROTTLE_INPUT instead of this plain field - every client now reads the SAME, correct, autopilot-driven value this way, rather than each client's own copy of this plain field (which, for an autopilot-driven vehicle, no packet from any actual controlling player ever populates at all). Falls back to this plain field otherwise, unchanged - an actual player-piloted vehicle's own input responsiveness is completely unaffected, since GROUND_ROUTE_ACTIVE is never true for one. */
@@ -1025,6 +1043,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		builder.define(GROUND_ROUTE_ACTIVE, false);
 		builder.define(GROUND_AUTOPILOT_THROTTLE_INPUT, 0f);
 		builder.define(GROUND_AUTOPILOT_STEER_INPUT, 0f);
+		builder.define(SIDEWAYS_INPUT, 0f);
 		builder.define(MANUAL_MODE, false);
 		builder.define(FIRING_WEAPON_BITMASK, 0);
 		builder.define(ACTUAL_FIRE_BITMASK, 0);
@@ -1799,6 +1818,9 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 	private static final EntityDataAccessor<Float> GROUND_AUTOPILOT_THROTTLE_INPUT =
 			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.FLOAT);
 	private static final EntityDataAccessor<Float> GROUND_AUTOPILOT_STEER_INPUT =
+			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.FLOAT);
+	/** The server's left/right input (setSyncedSidewaysInput()), for the clients not controlling the vehicle - see tudursvehiclemod$getVisualSidewaysInput(). */
+	private static final EntityDataAccessor<Float> SIDEWAYS_INPUT =
 			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.FLOAT);
 
 
@@ -2965,6 +2987,23 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 			matrix.translate(part.offsetX() * progress, part.offsetY() * progress, part.offsetZ() * progress);
 		}
 		return matrix;
+	}
+
+	/** Where a point of the model (model units, as a part's pivot) is now, relative to the vehicle's position (getPosition(tickDelta)) - the same transform the renderer gives the model: the body frame offset, the body orientation, the definition's scale and, for a part moving with a toggle part (asset.PartLinks), that movement. For a light's position (nav_light_parts, search_light_parts); part may be null. */
+	public Vec3 tudursvehiclemod$getModelPointOffset(String part, double x, double y, double z, float tickDelta) {
+		Vector3f point = new Vector3f((float) x, (float) y, (float) z);
+		org.joml.Matrix4f linked = this.tudursvehiclemod$getLinkedParentMatrix(part, null, tickDelta);
+		if (linked != null) {
+			linked.transformPosition(point);
+		}
+		point.mul(this.getDefinition().scale());
+		this.tudursvehiclemod$getBodyOrientation(tickDelta).transform(point);
+		return this.tudursvehiclemod$getBodyFrameOffset(tickDelta).add(point.x, point.y, point.z);
+	}
+
+	/** tudursvehiclemod$getModelPointOffset() as a world position. */
+	public Vec3 tudursvehiclemod$getModelPointWorld(String part, double x, double y, double z, float tickDelta) {
+		return this.getPosition(tickDelta).add(this.tudursvehiclemod$getModelPointOffset(part, x, y, z, tickDelta));
 	}
 
 	/** How a part (an OBJ group) or a weapon's firing positions are moved by the toggle parts they're children of (asset.PartLinks - "child_parts"/"child_weapons", e.g. a folding or swing wing's ailerons, pylons and missiles), at tickDelta: the toggle parts' own movements composed outermost first. null when it's nobody's child. Either side - toggle progress runs on both. */
@@ -6149,7 +6188,8 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 
 	/** This vehicle's own current steering angle (degrees) - proportional to the current sideways (A/D) input, matching WheelPart's own steerAngle at full deflection. Shared by every WheelPart/SteeringWheelPart on this vehicle (MC Heli has no notion of independently-steerable wheel groups - every steered wheel/steering wheel model turns together). */
 	private float tudursvehiclemod$getSteeringFraction() {
-		return (float) this.getSyncedSidewaysInput();
+		// As other players see it too, not only the driver (tudursvehiclemod$getVisualSidewaysInput()).
+		return this.tudursvehiclemod$getVisualSidewaysInput();
 	}
 
 	/** Eased separately from getSteeringFraction() (which stays instant, still driving WheelPart directly) - only the in-cabin steering wheel prop visibly benefits from easing. Tracks a fraction (-1.1), not an angle. */
