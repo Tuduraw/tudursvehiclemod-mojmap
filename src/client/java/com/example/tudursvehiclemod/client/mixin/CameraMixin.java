@@ -68,7 +68,9 @@ public abstract class CameraMixin {
 					fresh.rotateY((float) Math.PI);
 				}
 				self.rotation().set(fresh);
-				this.tudursvehiclemod$setPos(missile.getPosition(tickProgress));
+				// Where the missile is drawn - just after launch that's from the muzzle as this client shows the vehicle (client.render.ProjectileLaunchCompensation).
+				this.tudursvehiclemod$setPos(missile.getPosition(tickProgress).add(
+						com.example.tudursvehiclemod.client.render.ProjectileLaunchCompensation.offset((com.example.tudursvehiclemod.entity.projectile.VehicleProjectileEntity) missile, tickProgress)));
 				return;
 			}
 			// The controlled entity isn't actually loaded/visible client-side (yet, or anymore) this exact frame - falls through to whatever the camera would otherwise be showing rather than leaving it stuck on a stale position; network.TvMissileControlEndPayload should arrive and clear controlledEntityId properly shortly regardless.

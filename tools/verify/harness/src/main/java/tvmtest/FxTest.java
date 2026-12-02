@@ -292,6 +292,50 @@ final class FxTest {
 		TvmTest.LOG.info("[tvmtest] FXRIDE start {}", vehicleId);
 	}
 
+	private static AbstractVehicleEntity watchPlane;
+	private static int watchTicks = -1;
+	private static double watchSpeed;
+
+	/** /tvmtest launchwatch &lt;player&gt; "&lt;vehicle&gt; speed: no pilot - the server flies the vehicle level along +Z at speed blocks a tick from (3600, 40 up, 3000) and fires its weapon 0 every tick from tick 40 to 160 (tryFireWeapon, as for an unmanned vehicle); the player stands 16 blocks to its side where it passes at tick 68, looking at its path - for a client (-Dtvmtest.fxscene=launchwatch) seeing someone else's rounds. */
+	static void launchWatch(TvmTest t, ServerWorld world, String playerName, String vehicleId, double speed) {
+		var player = world.getServer().getPlayerManager().getPlayer(playerName);
+		if (player == null) {
+			return;
+		}
+		for (int dx = -3; dx <= 3; dx++) {
+			for (int dz = -3; dz <= 60; dz++) {
+				world.setChunkForced(((int) SCENE_X >> 4) + dx, (3000 >> 4) + dz, true);
+			}
+		}
+		world.setTimeOfDay(6000);
+		watchSpeed = speed;
+		watchPlane = t.spawn(world, Identifier.of(vehicleId), new Vec3d(SCENE_X, TvmTest.GROUND_Y + 40, 3000.5));
+		TvmTest.fillFuel(watchPlane);
+		player.teleport(world, SCENE_X + 16, TvmTest.GROUND_Y + 42, 3000.5 + speed * 68 + 4, java.util.Set.of(), 90f, 5f, true);
+		watchTicks = 0;
+		TvmTest.LOG.info("[tvmtest] LAUNCHWATCH start {} speed={}", vehicleId, speed);
+	}
+
+	static void launchWatchTick() {
+		if (watchTicks < 0 || watchPlane == null) {
+			return;
+		}
+		watchTicks++;
+		watchPlane.setYaw(0f);
+		watchPlane.setPitch(0f);
+		watchPlane.setPosition(SCENE_X, TvmTest.GROUND_Y + 40, 3000.5 + watchSpeed * watchTicks);
+		watchPlane.setVelocity(0, 0, watchSpeed);
+		if (watchTicks >= 40 && watchTicks < 160) {
+			watchPlane.tryFireWeapon(0, null);
+		}
+		if (watchTicks >= 260) {
+			watchPlane.discard();
+			watchPlane = null;
+			watchTicks = -1;
+			TvmTest.LOG.info("[tvmtest] LAUNCHWATCH done");
+		}
+	}
+
 	private static boolean wingShow;
 
 	/** /tvmtest wingshow &lt;player&gt; "&lt;vehicle&gt;": at noon, the vehicle on the ground at (3600, 3300), the player 14 blocks straight above it looking down; 100 ticks later its wings fold/sweep (tryToggleWingFold) and its key toggle parts open (toggleHatch) - for a client (-Dtvmtest.fxscene=wing) to photograph before and after. */

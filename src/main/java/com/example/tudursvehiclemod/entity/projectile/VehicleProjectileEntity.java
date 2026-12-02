@@ -402,6 +402,45 @@ public class VehicleProjectileEntity extends ThrowableItemProjectile {
 	/** An illumination round's burn time left (ticks; 0: not burning - not yet, or never). The server counts it down. */
 	protected static final net.minecraft.network.syncher.EntityDataAccessor<Integer> ILLUMINATION_LEFT =
 			net.minecraft.network.syncher.SynchedEntityData.defineId(VehicleProjectileEntity.class, net.minecraft.network.syncher.EntityDataSerializers.INT);
+	/** The entity id of the vehicle that fired this round (-1: none), where the round left it - its spawn point from the vehicle's position, in the vehicle's own (body) frame - and the spawn point itself (world; floats - centimetres off only tens of thousands of blocks out). Set once when fired (tudursvehiclemod$recordLaunch()); a client uses them to show the round leaving the muzzle where it SEES the vehicle, and to tell how long ago it was fired from how far it has come (client.render.ProjectileLaunchCompensation). */
+	protected static final net.minecraft.network.syncher.EntityDataAccessor<Integer> LAUNCH_VEHICLE =
+			net.minecraft.network.syncher.SynchedEntityData.defineId(VehicleProjectileEntity.class, net.minecraft.network.syncher.EntityDataSerializers.INT);
+	protected static final net.minecraft.network.syncher.EntityDataAccessor<org.joml.Vector3fc> LAUNCH_OFFSET =
+			net.minecraft.network.syncher.SynchedEntityData.defineId(VehicleProjectileEntity.class, net.minecraft.network.syncher.EntityDataSerializers.VECTOR3);
+	protected static final net.minecraft.network.syncher.EntityDataAccessor<org.joml.Vector3fc> LAUNCH_POINT =
+			net.minecraft.network.syncher.SynchedEntityData.defineId(VehicleProjectileEntity.class, net.minecraft.network.syncher.EntityDataSerializers.VECTOR3);
+
+	/** Records the vehicle firing this round and the muzzle in its frame (LAUNCH_VEHICLE, LAUNCH_OFFSET) - call once the round is at its spawn point, before it's added to the world. Server side. */
+	public void tudursvehiclemod$recordLaunch(com.example.tudursvehiclemod.entity.AbstractVehicleEntity vehicle) {
+		if (vehicle == null || this.level().isClientSide()) {
+			return;
+		}
+		org.joml.Vector3f local = new org.joml.Vector3f((float) (this.getX() - vehicle.getX()), (float) (this.getY() - vehicle.getY()), (float) (this.getZ() - vehicle.getZ()));
+		vehicle.tudursvehiclemod$getBodyOrientation().conjugate(new org.joml.Quaternionf()).transform(local);
+		this.entityData.set(LAUNCH_VEHICLE, vehicle.getId());
+		this.entityData.set(LAUNCH_OFFSET, local);
+		this.entityData.set(LAUNCH_POINT, new org.joml.Vector3f((float) this.getX(), (float) this.getY(), (float) this.getZ()));
+	}
+
+	/** Where this round was fired from (world) - see LAUNCH_POINT; meaningful only with a launch vehicle (tudursvehiclemod$getLaunchVehicleId() 0 or more). Either side. */
+	public net.minecraft.world.phys.Vec3 tudursvehiclemod$getLaunchPoint() {
+		org.joml.Vector3fc point = this.entityData.get(LAUNCH_POINT);
+		return new net.minecraft.world.phys.Vec3(point.x(), point.y(), point.z());
+	}
+
+	/** The entity id of the vehicle that fired this round, or -1 - see LAUNCH_VEHICLE. Either side. */
+	public int tudursvehiclemod$getLaunchVehicleId() {
+		return this.entityData.get(LAUNCH_VEHICLE);
+	}
+
+	/** Where the round left its vehicle, in the vehicle's own frame - see LAUNCH_OFFSET. Either side. */
+	public org.joml.Vector3fc tudursvehiclemod$getLaunchOffset() {
+		return this.entityData.get(LAUNCH_OFFSET);
+	}
+
+	/** Client only, kept by client.render.ProjectileLaunchCompensation: how far the round is drawn from where it is (world axes) when first drawn, and how long this client had had it then (ticks, with the partial tick); null until worked out. */
+	public net.minecraft.world.phys.Vec3 tudursvehiclemod$launchCompensation;
+	public float tudursvehiclemod$launchCompensationAge;
 	/** Fallback yaw (degrees) for the unlikely edge case of a torpedo fired with essentially zero horizontal velocity (e.g. dropped straight down) - there's no real heading to lock onto in that case. */
 	protected static final float UNDERWATER_CRUISE_FALLBACK_YAW_DEGREES = 0f;
 
@@ -821,6 +860,9 @@ public class VehicleProjectileEntity extends ThrowableItemProjectile {
 		builder.define(GLOW_LIGHT, 0);
 		builder.define(ILLUMINATION_COLOR, 0);
 		builder.define(ILLUMINATION_LEFT, 0);
+		builder.define(LAUNCH_VEHICLE, -1);
+		builder.define(LAUNCH_OFFSET, new org.joml.Vector3f());
+		builder.define(LAUNCH_POINT, new org.joml.Vector3f());
 	}
 
 	/** StatusEffectChance of the weapon that fired this (asset.WeaponEffects) - server side, read when it (or its explosion) hits a vehicle. */

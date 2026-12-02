@@ -52,13 +52,23 @@ public final class ProjectileGlowRenderer {
 		public double x;
 		public double y;
 		public double z;
+		/** The longest the tracer streak may be (blocks): how far the round has actually come from its muzzle (ProjectileLaunchCompensation.maxTail()); -1: no limit. */
+		public float maxTail = -1f;
 
 		public boolean isEmpty() {
 			return this.tracerColor == 0 && this.flareStrength <= 0f;
 		}
 	}
 
-	/** Fills glow from the round (renderer's extractRenderState()). */
+	/** Fills glow from the round (renderer's extractRenderState()), drawn at (x, y, z) - its render position, the launch correction included (ProjectileLaunchCompensation) - with the streak no longer than it has come from its muzzle. */
+	public static void extract(VehicleProjectileEntity round, Glow glow, double x, double y, double z, float partialTick) {
+		extract(round, glow, x, y, z);
+		if (glow.tracerColor != 0) {
+			glow.maxTail = ProjectileLaunchCompensation.maxTail(round, partialTick, x, y, z);
+		}
+	}
+
+	/** Fills glow from the round (renderer's extractRenderState()), with no limit on the streak. */
 	public static void extract(VehicleProjectileEntity round, Glow glow, double x, double y, double z) {
 		glow.tracerColor = round.tudursvehiclemod$getTracerColor();
 		Vec3 velocity = round.getDeltaMovement();
@@ -70,6 +80,7 @@ public final class ProjectileGlowRenderer {
 		glow.x = x;
 		glow.y = y;
 		glow.z = z;
+		glow.maxTail = -1f;
 	}
 
 	/** Whether a round has a glow worth drawing even when it's outside the normal entity view distance: a burning flare is seen from far off. */
@@ -101,13 +112,17 @@ public final class ProjectileGlowRenderer {
 		if (speed > 1.0e-4f) {
 			direction.div(speed);
 			float length = Math.max(TRACER_STREAK_MIN, Math.min(TRACER_STREAK_MAX, speed * TRACER_STREAK_TICKS));
+			// No longer than the round has come from its muzzle: a fresh round's streak would otherwise reach back behind the gun (through the vehicle, for one firing forward on the move).
+			if (glow.maxTail >= 0f) {
+				length = Math.min(length, glow.maxTail);
+			}
 			// Facing the camera: widened across both the flight and the line of sight.
 			Vector3f toCamera = new Vector3f((float) (camera.pos.x - glow.x), (float) (camera.pos.y - glow.y), (float) (camera.pos.z - glow.z));
 			Vector3f side = direction.cross(toCamera, new Vector3f());
 			if (side.lengthSquared() < 1.0e-8f) {
 				side.set(0, 1, 0).cross(direction);
 			}
-			if (side.lengthSquared() > 1.0e-8f) {
+			if (side.lengthSquared() > 1.0e-8f && length > 0.05f) {
 				side.normalize().mul(TRACER_WIDTH * 0.5f);
 				Vector3f tail = new Vector3f(direction).mul(-length);
 				queue.submitCustomGeometry(matrices, layer, (pose, consumer) -> {

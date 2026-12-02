@@ -6935,6 +6935,8 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 			}
 		}
 
+		// Which vehicle fired it and where its muzzle was - a client shows the round leaving the muzzle where it sees this vehicle, not where the server was when it fired (client.render.ProjectileLaunchCompensation).
+		projectile.tudursvehiclemod$recordLaunch(this);
 		this.level().addFreshEntity(projectile);
 		projectile.tudursvehiclemod$forceLoadSpawnChunk();
 		this.weaponCooldowns[weaponIndex] = weapon.cooldownTicks();
@@ -7119,6 +7121,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 			Vec3 cartDir = new Vec3(-Math.sin(cartYawRad) * Math.cos(cartPitchRad), -Math.sin(cartPitchRad),
 					Math.cos(cartYawRad) * Math.cos(cartPitchRad));
 			cartridgeEntity.setDeltaMovement(cartDir.scale(cart.acceleration()));
+			cartridgeEntity.tudursvehiclemod$recordLaunch(this);
 			this.level().addFreshEntity(cartridgeEntity);
 		});
 	}

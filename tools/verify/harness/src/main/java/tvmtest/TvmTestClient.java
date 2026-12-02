@@ -65,6 +65,14 @@ public class TvmTestClient implements ClientModInitializer {
 			navTick(client);
 			return;
 		}
+		if ("launch".equals(System.getProperty("tvmtest.fxscene"))) {
+			launchPilotTick(client);
+			return;
+		}
+		if ("launchwatch".equals(System.getProperty("tvmtest.fxscene"))) {
+			launchWatchTick(client);
+			return;
+		}
 		if (fxTicks < 0) {
 			boolean near = false;
 			for (var e : client.world.getEntities()) {
@@ -107,6 +115,107 @@ public class TvmTestClient implements ClientModInitializer {
 		}
 		if (fxTicks >= (wingMode ? 180 : 520)) {
 			client.scheduleStop();
+		}
+	}
+
+	/** -Dtvmtest.fxscene=launch (/tvmtest fxride, riding - run through a delaying proxy for a real ping): the pilot holds the aircraft level (2 degrees nose up) at full throttle and fires weapon 0 every tick from tick 40 to 160, as the fire key would (FireWeaponPayload); third person, the pilot looking -Dtvmtest.launch.lookYaw (default -50: off to the right). Each new round is logged once ("LAUNCH", launchLog()). Screenshots fx-launch-<tag>-<tick>.png (-Dtvmtest.launch.tag) at 80, 81, 82 and 120; quits at 200. */
+	void launchPilotTick(MinecraftClient client) {
+		if (!(client.player.getVehicle() instanceof com.example.tudursvehiclemod.entity.AircraftEntity a)) {
+			return;
+		}
+		fxTicks = Math.max(0, fxTicks) + 1;
+		if (fxTicks == 1) {
+			client.options.setPerspective(net.minecraft.client.option.Perspective.THIRD_PERSON_BACK);
+			client.options.hudHidden = true;
+		}
+		// Full throttle, as the forward key held (after the mod's own tick handler has read the keys - the headless client can't hold one): the aircraft flies on its own physics, its pilot's client moving it, level and heading +Z.
+		a.setSyncedThrottleInput(1f);
+		if (fxTicks == 1) {
+			net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(new com.example.tudursvehiclemod.network.ThrottleInputPayload(1f, 0f));
+		}
+		a.setYaw(0f);
+		a.setPitch(-2f);
+		// The pilot looks off to the right and a little down, so the camera behind the player sees the aircraft and its line of fire from behind-left.
+		client.player.setYaw(Float.parseFloat(System.getProperty("tvmtest.launch.lookYaw", "-50")));
+		client.player.setPitch(12f);
+		if (fxTicks >= 40 && fxTicks < 160) {
+			net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(new com.example.tudursvehiclemod.network.FireWeaponPayload(0));
+		}
+		launchLog(client, a);
+		launchShots(client, fxTicks == 80 || fxTicks == 81 || fxTicks == 82 || fxTicks == 120);
+		if (fxTicks >= 200) {
+			client.scheduleStop();
+		}
+	}
+
+	/** -Dtvmtest.fxscene=launchwatch (/tvmtest launchwatch, not riding): logs each new round of the nearest aircraft ("LAUNCH") and takes fx-launch-<tag>-<tick>.png as it passes (ticks 62 to 74, every 4); quits at 200. */
+	void launchWatchTick(MinecraftClient client) {
+		com.example.tudursvehiclemod.entity.AircraftEntity plane = null;
+		for (var e : client.world.getEntities()) {
+			if (e instanceof com.example.tudursvehiclemod.entity.AircraftEntity a && e.distanceTo(client.player) < 400) {
+				plane = a;
+			}
+		}
+		if (plane == null) {
+			return;
+		}
+		if (fxTicks < 0) {
+			fxTicks = 0;
+			client.options.hudHidden = true;
+		}
+		fxTicks++;
+		launchLog(client, plane);
+		launchShots(client, fxTicks >= 62 && fxTicks <= 74 && fxTicks % 4 == 2);
+		if (fxTicks >= 200) {
+			client.scheduleStop();
+		}
+	}
+
+	private final java.util.Set<Integer> launchSeen = new java.util.HashSet<>();
+	private int launchLogged;
+
+	/** Each new round fired by plane (from fx_plane's nose gun, muzzle (-0.6, 0.9, 4.6) in its frame), once, on the tick it first turns up: how long ago it was fired ("flight", ticks: how far it has come from its synced spawn point), how far ahead of the muzzle - as this client shows the aircraft - it should be (its speed away from the aircraft times that), and is along its flight ("raw": where it is; "drawn": where it's drawn, ProjectileLaunchCompensation included) and sideways, the streak limit, and the ping. Rounds slower than 3 blocks a tick (spent cartridges) are left out; at most 40 logged. */
+	void launchLog(MinecraftClient client, com.example.tudursvehiclemod.entity.AircraftEntity plane) {
+		for (var e : client.world.getEntities()) {
+			if (!(e instanceof com.example.tudursvehiclemod.entity.projectile.VehicleProjectileEntity round) || !launchSeen.add(round.getId())) {
+				continue;
+			}
+			net.minecraft.util.math.Vec3d velocity = round.getVelocity();
+			if (velocity.length() < 3.0 || launchLogged >= 40) {
+				continue;
+			}
+			launchLogged++;
+			org.joml.Vector3f local = new org.joml.Vector3f(-0.6f, 0.9f, 4.6f).mul(plane.getDefinition().scale());
+			plane.tudursvehiclemod$getBodyOrientation(1f).transform(local);
+			net.minecraft.util.math.Vec3d muzzle = plane.getEntityPos().add(local.x, local.y, local.z);
+			net.minecraft.util.math.Vec3d dir = velocity.normalize();
+			net.minecraft.util.math.Vec3d raw = round.getEntityPos().subtract(muzzle);
+			net.minecraft.util.math.Vec3d planeStep = plane.getEntityPos().subtract(plane.lastX, plane.lastY, plane.lastZ);
+			double flight = -1;
+			double expected = -1;
+			String drawn = "n/a";
+			try {
+				net.minecraft.util.math.Vec3d spawn = round.tudursvehiclemod$getLaunchPoint();
+				flight = Math.max(0, round.getEntityPos().subtract(spawn).dotProduct(velocity) / velocity.lengthSquared());
+				expected = velocity.subtract(planeStep).dotProduct(dir) * flight;
+				net.minecraft.util.math.Vec3d offset = com.example.tudursvehiclemod.client.render.ProjectileLaunchCompensation.offset(round, 1f);
+				net.minecraft.util.math.Vec3d d = raw.add(offset);
+				float tail = com.example.tudursvehiclemod.client.render.ProjectileLaunchCompensation.maxTail(round, 1f, round.getX() + offset.x, round.getY() + offset.y, round.getZ() + offset.z);
+				drawn = r(d.dotProduct(dir)) + " side=" + r(d.subtract(dir.multiply(d.dotProduct(dir))).length()) + " offset=" + r(offset.length()) + " maxTail=" + r(tail);
+			} catch (Throwable t) {
+				// The build before ProjectileLaunchCompensation.
+			}
+			var entry = client.getNetworkHandler().getPlayerListEntry(client.player.getUuid());
+			TvmTest.LOG.info("[tvmtest] LAUNCH t={} round={} flight={} tracer={} planeSpeed={} expectedAhead={} rawAhead={} rawSide={} drawnAhead={} ping={}",
+					fxTicks, round.getId(), r(flight), round.tudursvehiclemod$getTracerColor() != 0, r(planeStep.length()), r(expected),
+					r(raw.dotProduct(dir)), r(raw.subtract(dir.multiply(raw.dotProduct(dir))).length()), drawn, entry == null ? -1 : entry.getLatency());
+		}
+	}
+
+	private void launchShots(MinecraftClient client, boolean now) {
+		if (now) {
+			String name = "fx-launch-" + System.getProperty("tvmtest.launch.tag", "x") + "-" + fxTicks + ".png";
+			net.minecraft.client.util.ScreenshotRecorder.saveScreenshot(client.runDirectory, name, client.getFramebuffer(), 1, text -> TvmTest.LOG.info("[tvmtest] LAUNCH screenshot {}", name));
 		}
 	}
 

@@ -101,6 +101,7 @@ public class TvmTest implements ModInitializer {
 		ServerTickEvents.END_SERVER_TICK.register(srv -> FarVehicleTest.tick());
 		ServerTickEvents.END_SERVER_TICK.register(srv -> FxTest.sceneTick());
 		ServerTickEvents.END_SERVER_TICK.register(srv -> NavTest.tick());
+		ServerTickEvents.END_SERVER_TICK.register(srv -> FxTest.launchWatchTick());
 		ServerTickEvents.END_SERVER_TICK.register(srv -> FarShotTest.tick());
 		ServerTickEvents.END_SERVER_TICK.register(srv -> AvoidTest.tick());
 		CommandRegistrationCallback.EVENT.register((dispatcher, access, env) -> dispatcher.register(
@@ -175,6 +176,10 @@ public class TvmTest implements ModInitializer {
 								.then(CommandManager.argument("severity", com.mojang.brigadier.arguments.IntegerArgumentType.integer(0, 3))
 								.executes(ctx -> { StatusTest.inflictOn(ctx.getSource().getWorld(), StringArgumentType.getString(ctx, "player"), StringArgumentType.getString(ctx, "type"),
 										com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "severity")); return 1; })))))
+						.then(CommandManager.literal("launchwatch").then(CommandManager.argument("player", StringArgumentType.word()).then(CommandManager.argument("vehicle", StringArgumentType.string())
+								.then(CommandManager.argument("speed", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(0.0, 20.0))
+								.executes(ctx -> { FxTest.launchWatch(this, ctx.getSource().getWorld(), StringArgumentType.getString(ctx, "player"), StringArgumentType.getString(ctx, "vehicle"),
+										com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(ctx, "speed")); return 1; })))))
 						.then(CommandManager.literal("navlight").then(CommandManager.argument("vehicle", StringArgumentType.string())
 								.executes(ctx -> { NavTest.run(this, ctx.getSource().getWorld(), StringArgumentType.getString(ctx, "vehicle")); return 1; })))
 						.then(CommandManager.literal("navshow").then(CommandManager.argument("player", StringArgumentType.word()).then(CommandManager.argument("vehicle", StringArgumentType.string())

@@ -71,7 +71,18 @@ Unique to this mod. Works with any weapon type.
 - **Look**: a streak trailing back along its flight (about 1.5 ticks of
   its travel, bright at the head and fading towards the tail) with a
   glow at its head. Night doesn't dim it, and it adds its light to what
-  is behind it
+  is behind it. The streak is never longer than the round has actually
+  come from the muzzle (measured from the muzzle as it moves on with the
+  vehicle), so a fresh round's streak doesn't reach back through the gun
+  or behind the vehicle
+- **Just after firing** (every round fired from a vehicle, tracer or
+  not): a round is fired on the server and reaches a client a network
+  trip later, by when the vehicle has moved on - on the pilot's own
+  screen above all, rounds from a fast vehicle used to appear behind the
+  muzzle. A round just fired is now drawn coming out of the muzzle where
+  that client shows the vehicle, the difference fading back to its real
+  position over about 10 ticks (hits and impacts still happen where it
+  really is)
 - **Counting rounds**: per weapon of a vehicle (a reloaded vehicle starts
   again from round 1). Fired other than from a vehicle (an addon mod's
   handheld weapon, say), only `TracerRatio = 1` (every round) applies
