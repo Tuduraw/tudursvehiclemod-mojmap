@@ -64,6 +64,31 @@
   }
   ```
 
+### 子パーツ・子武器(`child_parts` / `child_weapons`、`toggle_parts`要素内)
+本プロジェクト独自。翼の上にあるパーツや武器を翼に連動させます。
+- **`child_parts`**: 文字列の配列。翼と一緒に動かすOBJパーツ名。次のどれでも指定できます:
+  - 本体の一部(どのパーツ指定にも含まれないグループ): エルロン・パイロン・翼端灯の形状など。本体から切り離され、翼と一緒に動きます
+  - 動きを持つ他のパーツ: `weapon_parts`(銃塔など)、`ammo_parts`(搭載ミサイル)、`spinning_parts`(プロペラ)、`toggle_parts`(フラップなど)、`elevator_parts`/`rudder_parts`、車輪、VTOLのローター。まず翼と一緒に動き、その上で各パーツ自身の動き(回転中心も翼と一緒に動いた位置)をします
+  - 連動できないもの: `crawler_tracks`、アドオンmodが独自に動かすパーツ
+- **`child_weapons`**: 文字列の配列。発射位置を翼と一緒に動かす武器(`weapons`の`weapon_name`)。パイロンのミサイルのように、武器パーツを持たない武器用です。`child_parts`に入れた`weapon_parts`に連動する武器は、指定しなくても発射位置が動きます。発射の向きは変わりません
+- **当たり判定**: `damage_zones`の`part`に子パーツを指定すると、範囲も翼と一緒に動きます
+- **入れ子**: 子に入れた開閉パーツがさらに子を持つこともできます(翼の外側の折りたたみ部分を可変後退翼の子にする、など)。動きは外側から順に重なります(最大8段)
+- 1つのパーツ・武器を複数の親に指定した場合は、最初の親だけに連動します(ログに警告)
+- `trigger: wing_fold`以外の開閉パーツにも使えます(キャノピーと一緒に動く鏡など)
+- **例**(可変後退翼に、エルロン・パイロン・ミサイル・翼下の機関砲を載せる):
+  ```json
+  {
+    "part": "$wing_l",
+    "pivot_x": -1.4, "pivot_y": 1.0, "pivot_z": 1.0,
+    "axis_x": 0.0, "axis_y": 1.0, "axis_z": 0.0,
+    "max_angle": 45.0,
+    "trigger": "wing_fold",
+    "wing_sweep": { "variable_sweep_wing": true, "sweep_wing_speed": 2.4 },
+    "child_parts": ["$aileron_l", "$pylon_l", "$aam_l", "$nav_light_l"],
+    "child_weapons": ["wing_gun_l"]
+  }
+  ```
+
 ---
 
 ## 昇降舵(`elevator_parts`)

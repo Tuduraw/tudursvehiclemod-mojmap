@@ -73,6 +73,48 @@ hatch open/close described in `Readme_Vehicle.md`).
   }
   ```
 
+### Child parts and weapons (`child_parts` / `child_weapons`, inside a `toggle_parts` element)
+Unique to this mod. Makes the parts and weapons on a wing move with it.
+- **`child_parts`**: array of strings. OBJ part names to move with the
+  wing. Any of:
+  - Part of the body (a group no part entry names): an aileron, a pylon,
+    a wingtip light's shape... It's taken out of the body and moves with
+    the wing
+  - Another part with a movement of its own: `weapon_parts` (a turret),
+    `ammo_parts` (a mounted missile), `spinning_parts` (a propeller),
+    `toggle_parts` (a flap), `elevator_parts` / `rudder_parts`, wheels, a
+    VTOL rotor. It moves with the wing first, then does its own movement
+    on top (about its own pivot, carried along with the wing)
+  - Not supported: `crawler_tracks`, and parts an addon mod moves itself
+- **`child_weapons`**: array of strings. Weapons (`weapons` `weapon_name`)
+  whose firing positions move with the wing - for a weapon with no weapon
+  part, such as a missile on a pylon. A weapon whose `weapon_parts` part is
+  in `child_parts` has its firing positions moved without this. The
+  firing direction doesn't change
+- **Hit detection**: a `damage_zones` zone whose `part` is a child part
+  moves with the wing too
+- **Nesting**: a toggle part among the children can have children of its
+  own (a wing's outer fold as a child of its sweep, say). The movements
+  stack up from the outside in (at most 8 deep)
+- A part or weapon named under more than one parent moves with the first
+  only (with a warning in the log)
+- Works for toggle parts other than `trigger: wing_fold` too (a mirror
+  moving with a canopy, say)
+- **Example** (a variable-sweep wing carrying an aileron, a pylon, a missile
+  and an underwing gun):
+  ```json
+  {
+    "part": "$wing_l",
+    "pivot_x": -1.4, "pivot_y": 1.0, "pivot_z": 1.0,
+    "axis_x": 0.0, "axis_y": 1.0, "axis_z": 0.0,
+    "max_angle": 45.0,
+    "trigger": "wing_fold",
+    "wing_sweep": { "variable_sweep_wing": true, "sweep_wing_speed": 2.4 },
+    "child_parts": ["$aileron_l", "$pylon_l", "$aam_l", "$nav_light_l"],
+    "child_weapons": ["wing_gun_l"]
+  }
+  ```
+
 ---
 
 ## Elevators (`elevator_parts`)

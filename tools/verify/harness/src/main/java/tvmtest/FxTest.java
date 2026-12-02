@@ -168,6 +168,81 @@ final class FxTest {
 		}
 	}
 
+	/** /tvmtest wingchild "&lt;vehicle&gt;": parts and weapons moving with a toggle part (asset.PartLinks), on the server - the vehicle's "fx_wing_gun" firing position and the matrices of $aam_l (an ammo part) and $aileron_l (a key toggle part, itself a child) before and after the wing sweeps (tryToggleWingFold) and the key toggle opens (toggleHatch). "WINGCHILD expected" works the gun's position out by hand: its offset turned about the toggle part's pivot by its max_angle. */
+	static void wingChild(TvmTest t, ServerWorld world, String vehicleId) {
+		for (int dx = -2; dx <= 2; dx++) {
+			for (int dz = -2; dz <= 2; dz++) {
+				world.setChunkForced((3800 >> 4) + dx, (3500 >> 4) + dz, true);
+			}
+		}
+		AbstractVehicleEntity v = t.spawn(world, Identifier.of(vehicleId), new Vec3d(3800.5, TvmTest.GROUND_Y, 3500.5));
+		try {
+			TvmTest.fillFuel(v);
+			for (int i = 0; i < 5; i++) {
+				step(v);
+			}
+			var def = v.getDefinition();
+			int gun = -1;
+			for (int i = 0; i < def.weapons().size(); i++) {
+				if (def.weapons().get(i).weaponName().equals("fx_wing_gun")) {
+					gun = i;
+				}
+			}
+			TvmTest.LOG.info("[tvmtest] WINGCHILD links={}", com.example.tudursvehiclemod.asset.PartLinks.of(Identifier.of(vehicleId)));
+			log(v, def, gun, "before");
+			boolean swept = v.tryToggleWingFold();
+			v.toggleHatch();
+			for (int i = 0; i < 60; i++) {
+				step(v);
+			}
+			TvmTest.LOG.info("[tvmtest] WINGCHILD swept={} wing={} aileron={}", swept, v.getTogglePartProgress("$wing_l"), v.getTogglePartProgress("$aileron_l"));
+			log(v, def, gun, "after");
+			var wing = def.toggleParts().stream().filter(p -> p.part().equals("$wing_l")).findFirst().orElseThrow();
+			var offset = def.weapons().get(gun).offsets().get(0);
+			org.joml.Vector3f expected = new org.joml.Vector3f((float) offset.x(), (float) offset.y(), (float) offset.z())
+					.sub(wing.pivotX(), wing.pivotY(), wing.pivotZ());
+			new org.joml.Quaternionf().fromAxisAngleDeg(wing.axisX(), wing.axisY(), wing.axisZ(), wing.maxAngle()).transform(expected);
+			expected.add(wing.pivotX(), wing.pivotY(), wing.pivotZ());
+			TvmTest.LOG.info("[tvmtest] WINGCHILD expected gun local ({}, {}, {})", r(expected.x), r(expected.y), r(expected.z));
+		} catch (RuntimeException e) {
+			TvmTest.LOG.error("[tvmtest] WINGCHILD failed", e);
+		} finally {
+			v.discard();
+		}
+		TvmTest.LOG.info("[tvmtest] WINGCHILD done");
+	}
+
+	private static void log(AbstractVehicleEntity v, com.example.tudursvehiclemod.asset.VehicleDefinition def, int gun, String when) {
+		var offset = def.weapons().get(gun).offsets().get(0);
+		org.joml.Matrix4f gunMatrix = v.tudursvehiclemod$getLinkedParentMatrix(null, "fx_wing_gun", 1f);
+		org.joml.Vector3f local = gunMatrix == null ? new org.joml.Vector3f((float) offset.x(), (float) offset.y(), (float) offset.z())
+				: gunMatrix.transformPosition((float) offset.x(), (float) offset.y(), (float) offset.z(), new org.joml.Vector3f());
+		// Where a round actually leaves: fire it and look at the new round before it moves.
+		Vec3d rel = null;
+		java.util.Set<VehicleProjectileEntity> before = new java.util.HashSet<>(v.getEntityWorld().getEntitiesByClass(VehicleProjectileEntity.class, v.getBoundingBox().expand(30), e -> true));
+		for (int attempt = 0; attempt < 40 && rel == null; attempt++) {
+			step(v);
+			if (v.tryFireWeapon(gun, null)) {
+				for (VehicleProjectileEntity round : v.getEntityWorld().getEntitiesByClass(VehicleProjectileEntity.class, v.getBoundingBox().expand(30), e -> true)) {
+					if (!before.contains(round) && round.getVelocity().length() > 3.0) {
+						rel = new Vec3d(round.getX() - v.getX(), round.getY() - v.getY(), round.getZ() - v.getZ());
+					}
+				}
+			}
+		}
+		if (rel == null) {
+			rel = Vec3d.ZERO;
+		}
+		org.joml.Vector3f aamPoint = transformOrSame(v.tudursvehiclemod$getLinkedParentMatrix("$aam_l", null, 1f), -1.8f, 0.65f, 1.9f);
+		org.joml.Vector3f aileronPoint = transformOrSame(v.tudursvehiclemod$getLinkedParentMatrix("$aileron_l", null, 1f), -5.2f, 1.0f, -1.2f);
+		TvmTest.LOG.info("[tvmtest] WINGCHILD {} gun local ({}, {}, {}) spawn-rel ({}, {}, {}) | aam tip ({}, {}, {}) | aileron outer trailing corner, before its own movement ({}, {}, {})",
+				when, r(local.x), r(local.y), r(local.z), r(rel.x), r(rel.y), r(rel.z), r(aamPoint.x), r(aamPoint.y), r(aamPoint.z), r(aileronPoint.x), r(aileronPoint.y), r(aileronPoint.z));
+	}
+
+	private static org.joml.Vector3f transformOrSame(org.joml.Matrix4f matrix, float x, float y, float z) {
+		return matrix == null ? new org.joml.Vector3f(x, y, z) : matrix.transformPosition(x, y, z, new org.joml.Vector3f());
+	}
+
 	// ------------------------------------------------------------------ the scene for a real client
 
 	private static AbstractVehicleEntity scenePlane;
@@ -217,7 +292,44 @@ final class FxTest {
 		TvmTest.LOG.info("[tvmtest] FXRIDE start {}", vehicleId);
 	}
 
+	private static boolean wingShow;
+
+	/** /tvmtest wingshow &lt;player&gt; "&lt;vehicle&gt;": at noon, the vehicle on the ground at (3600, 3300), the player 14 blocks straight above it looking down; 100 ticks later its wings fold/sweep (tryToggleWingFold) and its key toggle parts open (toggleHatch) - for a client (-Dtvmtest.fxscene=wing) to photograph before and after. */
+	static void wingShow(TvmTest t, ServerWorld world, String playerName, String vehicleId) {
+		var player = world.getServer().getPlayerManager().getPlayer(playerName);
+		if (player == null) {
+			return;
+		}
+		for (int dx = -2; dx <= 2; dx++) {
+			for (int dz = -2; dz <= 2; dz++) {
+				world.setChunkForced(((int) SCENE_X >> 4) + dx, ((int) SCENE_Z >> 4) + dz, true);
+			}
+		}
+		world.setTimeOfDay(6000);
+		if (scenePlane != null) {
+			scenePlane.discard();
+		}
+		scenePlane = t.spawn(world, Identifier.of(vehicleId), new Vec3d(SCENE_X, TvmTest.GROUND_Y, SCENE_Z));
+		player.teleport(world, SCENE_X - 2, TvmTest.GROUND_Y + 14, SCENE_Z + 1, java.util.Set.of(), 0f, 90f, true);
+		wingShow = true;
+		sceneTicks = 0;
+	}
+
 	static void sceneTick() {
+		if (wingShow && scenePlane != null) {
+			sceneTicks++;
+			if (sceneTicks == 100) {
+				TvmTest.LOG.info("[tvmtest] WINGSHOW toggled wing={}", scenePlane.tryToggleWingFold());
+				scenePlane.toggleHatch();
+			}
+			if (sceneTicks >= 400) {
+				scenePlane.discard();
+				scenePlane = null;
+				wingShow = false;
+				sceneTicks = -1;
+			}
+			return;
+		}
 		if (sceneTicks < 0 || scenePlane == null) {
 			return;
 		}

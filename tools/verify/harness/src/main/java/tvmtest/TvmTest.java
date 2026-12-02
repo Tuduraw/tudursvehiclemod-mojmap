@@ -174,6 +174,10 @@ public class TvmTest implements ModInitializer {
 								.then(CommandManager.argument("severity", com.mojang.brigadier.arguments.IntegerArgumentType.integer(0, 3))
 								.executes(ctx -> { StatusTest.inflictOn(ctx.getSource().getWorld(), StringArgumentType.getString(ctx, "player"), StringArgumentType.getString(ctx, "type"),
 										com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "severity")); return 1; })))))
+						.then(CommandManager.literal("wingshow").then(CommandManager.argument("player", StringArgumentType.word()).then(CommandManager.argument("vehicle", StringArgumentType.string())
+								.executes(ctx -> { FxTest.wingShow(this, ctx.getSource().getWorld(), StringArgumentType.getString(ctx, "player"), StringArgumentType.getString(ctx, "vehicle")); return 1; }))))
+						.then(CommandManager.literal("wingchild").then(CommandManager.argument("vehicle", StringArgumentType.string())
+								.executes(ctx -> { FxTest.wingChild(this, ctx.getSource().getWorld(), StringArgumentType.getString(ctx, "vehicle")); return 1; })))
 						.then(CommandManager.literal("fxride").then(CommandManager.argument("player", StringArgumentType.word()).then(CommandManager.argument("vehicle", StringArgumentType.string())
 								.executes(ctx -> { FxTest.ride(this, ctx.getSource().getWorld(), StringArgumentType.getString(ctx, "player"), StringArgumentType.getString(ctx, "vehicle")); return 1; }))))
 						.then(CommandManager.literal("fxscene").then(CommandManager.argument("player", StringArgumentType.word()).then(CommandManager.argument("vehicle", StringArgumentType.string())

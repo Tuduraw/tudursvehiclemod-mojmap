@@ -198,6 +198,20 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 		} else {
 			state.rudderPartRotation = java.util.Map.of();
 		}
+		// Groups moving with a toggle part (asset.PartLinks "child_parts" - a folding/swing wing's ailerons, pylons, ordnance...): each one's toggle-part movement this frame, and those that are plain body geometry (drawn on their own below).
+		var links = com.example.tudursvehiclemod.asset.PartLinks.of(entity.getVehicleDefinitionId());
+		if (!links.parentOfPart().isEmpty()) {
+			java.util.Map<String, org.joml.Matrix4f> linked = new java.util.HashMap<>();
+			for (String child : links.parentOfPart().keySet()) {
+				org.joml.Matrix4f matrix = entity.tudursvehiclemod$getLinkedParentMatrix(child, null, tickProgress);
+				if (matrix != null) {
+					linked.put(child, matrix);
+				}
+			}
+			state.linkedPartMatrices = linked;
+		} else {
+			state.linkedPartMatrices = java.util.Map.of();
+		}
 
 		state.steeringWheelParts = def.steeringWheelParts();
 		if (!def.steeringWheelParts().isEmpty()) {
@@ -332,12 +346,31 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 
 			renderTriangles(queue, matrices, layer, model.getTrianglesExcluding(animatedGroups), light, tintColor);
 
+			// Plain body groups moving with a toggle part (asset.PartLinks).
+			if (!state.linkedPartMatrices.isEmpty()) {
+				java.util.Set<String> ownParts = tudursvehiclemod$getOwnPartNames(state);
+				for (var entry : state.linkedPartMatrices.entrySet()) {
+					if (ownParts.contains(entry.getKey()) || state.customPartTransforms.containsKey(entry.getKey())) {
+						continue;
+					}
+					ObjModel.Triangles partTriangles = model.getGroup(entry.getKey());
+					if (partTriangles.isEmpty()) {
+						continue;
+					}
+					matrices.pushPose();
+					tudursvehiclemod$applyLinkedParent(state, entry.getKey(), matrices);
+					renderTriangles(queue, matrices, layer, partTriangles, light, tintColor);
+					matrices.popPose();
+				}
+			}
+
 			for (var part : state.spinningParts) {
 				ObjModel.Triangles partTriangles = model.getGroup(part.part());
 				if (partTriangles.isEmpty()) {
 					continue;
 				}
 				matrices.pushPose();
+				tudursvehiclemod$applyLinkedParent(state, part.part(), matrices);
 				// A blade that's a child of a
 				// VtolRotorPart (see PartAnimation's own vtolRotorParent
 				// doc) ADDITIONALLY inherits that parent nacelle's own
@@ -376,6 +409,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 					progress = 1f - progress;
 				}
 				matrices.pushPose();
+				tudursvehiclemod$applyLinkedParent(state, part.part(), matrices);
 				if ("slide".equals(part.mode())) {
 					matrices.translate(part.offsetX() * progress, part.offsetY() * progress, part.offsetZ() * progress);
 				} else if ("slide_rotate".equals(part.mode())) {
@@ -412,6 +446,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 					continue;
 				}
 				matrices.pushPose();
+				tudursvehiclemod$applyLinkedParent(state, part.part(), matrices);
 				if (part.childInfo().isPresent()) {
 					com.example.tudursvehiclemod.asset.WeaponPart.ChildInfo childInfo = part.childInfo().get();
 					org.joml.Quaternionf parentRotation = state.weaponPartParentRotation.getOrDefault(part.part(), new org.joml.Quaternionf());
@@ -463,6 +498,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 					continue;
 				}
 				matrices.pushPose();
+				tudursvehiclemod$applyLinkedParent(state, wheelPart.part(), matrices);
 				org.joml.Quaternionf rotation = state.wheelPartRotation.getOrDefault(wheelPart.part(), new org.joml.Quaternionf());
 				matrices.translate(wheelPart.pivotX(), wheelPart.pivotY(), wheelPart.pivotZ());
 				matrices.mulPose(rotation);
@@ -478,6 +514,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 					continue;
 				}
 				matrices.pushPose();
+				tudursvehiclemod$applyLinkedParent(state, rollerPart.part(), matrices);
 				org.joml.Quaternionf rotation = state.trackRollerPartRotation.getOrDefault(rollerPart.part(), new org.joml.Quaternionf());
 				matrices.translate(rollerPart.pivotX(), rollerPart.pivotY(), rollerPart.pivotZ());
 				matrices.mulPose(rotation);
@@ -493,6 +530,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 					continue;
 				}
 				matrices.pushPose();
+				tudursvehiclemod$applyLinkedParent(state, steeringWheelPart.part(), matrices);
 				org.joml.Quaternionf rotation = state.steeringWheelPartRotation.getOrDefault(steeringWheelPart.part(), new org.joml.Quaternionf());
 				matrices.translate(steeringWheelPart.pivotX(), steeringWheelPart.pivotY(), steeringWheelPart.pivotZ());
 				matrices.mulPose(rotation);
@@ -514,6 +552,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 					continue;
 				}
 				matrices.pushPose();
+				tudursvehiclemod$applyLinkedParent(state, elevator.part(), matrices);
 				java.util.Map<String, org.joml.Quaternionf> rotations = surfaceIndex < state.elevatorParts.size() ? state.elevatorPartRotation : state.rudderPartRotation;
 				org.joml.Quaternionf rotation = rotations.getOrDefault(elevator.part(), new org.joml.Quaternionf());
 				matrices.translate(elevator.pivotX(), elevator.pivotY(), elevator.pivotZ());
@@ -579,6 +618,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 					continue;
 				}
 				matrices.pushPose();
+				tudursvehiclemod$applyLinkedParent(state, rotor.part(), matrices);
 				matrices.translate(rotor.pivotX(), rotor.pivotY(), rotor.pivotZ());
 				matrices.mulPose(tudursvehiclemod$safeAxisAngleDeg(
 						rotor.axisX(), rotor.axisY(), rotor.axisZ(),
@@ -597,6 +637,14 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 				}
 				ObjModel.Triangles partTriangles = model.getGroup(part.part());
 				if (partTriangles.isEmpty()) {
+					continue;
+				}
+				// One moving with a toggle part (asset.PartLinks - ordnance on a swing wing's pylon) needs its own matrix, so it's drawn on its own.
+				if (state.linkedPartMatrices.containsKey(part.part())) {
+					matrices.pushPose();
+					tudursvehiclemod$applyLinkedParent(state, part.part(), matrices);
+					renderTriangles(queue, matrices, layer, partTriangles, light, tintColor);
+					matrices.popPose();
 					continue;
 				}
 				ammoBatch.add(partTriangles);
@@ -657,8 +705,40 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 			for (var part : state.rudderParts) {
 				names.add(part.part());
 			}
+			// Groups moving with a toggle part (asset.PartLinks) - left out of the static body, drawn on their own.
+			names.addAll(state.linkedPartMatrices.keySet());
 			return names;
 		});
+	}
+
+	/** The groups a part list of the definition draws itself (unlike tudursvehiclemod$getAnimatedGroupNames(), without the linked plain body groups) - a linked group among them gets its toggle part's movement inside its own loop; the rest are drawn as linked body geometry. Only asked when the vehicle has links. */
+	private static java.util.Set<String> tudursvehiclemod$getOwnPartNames(VehicleRenderState state) {
+		return OWN_PART_NAMES_CACHE.computeIfAbsent(state.model, unused -> {
+			java.util.Set<String> names = new java.util.HashSet<>();
+			state.spinningParts.forEach(part -> names.add(part.part()));
+			state.toggleParts.forEach(part -> names.add(part.part()));
+			state.weaponParts.forEach(part -> names.add(part.part()));
+			state.ammoParts.forEach(part -> names.add(part.part()));
+			state.wheelParts.forEach(part -> names.add(part.part()));
+			state.steeringWheelParts.forEach(part -> names.add(part.part()));
+			state.crawlerTracks.forEach(part -> names.add(part.part()));
+			state.trackRollerParts.forEach(part -> names.add(part.part()));
+			state.vtolRotorParts.forEach(part -> names.add(part.part()));
+			state.elevatorParts.forEach(part -> names.add(part.part()));
+			state.rudderParts.forEach(part -> names.add(part.part()));
+			return names;
+		});
+	}
+
+	private static final java.util.Map<net.minecraft.resources.Identifier, java.util.Set<String>> OWN_PART_NAMES_CACHE = new java.util.HashMap<>();
+
+	/** A part moving with a toggle part (asset.PartLinks): that movement first - the outer transform - so whatever the part does itself happens on the moved wing, about its own (moved) pivot. Nothing for any other part. */
+	private static void tudursvehiclemod$applyLinkedParent(VehicleRenderState state, String part, PoseStack matrices) {
+		org.joml.Matrix4f matrix = state.linkedPartMatrices.get(part);
+		if (matrix != null) {
+			matrices.last().pose().mul(matrix);
+			matrices.last().normal().mul(matrix.normal(new org.joml.Matrix3f()));
+		}
 	}
 
 	/** One placement (position + rotation) of a CrawlerTrackPart's own single link model, along its own path. */

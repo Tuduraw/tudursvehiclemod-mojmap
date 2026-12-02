@@ -2948,6 +2948,62 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		return previous + (current - previous) * tickDelta;
 	}
 
+	/** A toggle part's movement at progress (0 closed - 1 open) as a model-space matrix - exactly the matrix stack VehicleEntityRenderer draws it with: "rotate" about its pivot, "slide" by its offset, "slide_rotate" both (the stack's rotation about the pivot, then its slide - so the slide is along the rotated axes); a landing_gear_reversed part runs the other way. */
+	public static org.joml.Matrix4f tudursvehiclemod$togglePartMatrix(com.example.tudursvehiclemod.asset.TogglePart part, float progress) {
+		if ("landing_gear_reversed".equals(part.trigger())) {
+			progress = 1f - progress;
+		}
+		org.joml.Matrix4f matrix = new org.joml.Matrix4f();
+		boolean rotates = !"slide".equals(part.mode());
+		boolean slides = "slide".equals(part.mode()) || "slide_rotate".equals(part.mode());
+		if (rotates && !(part.axisX() == 0f && part.axisY() == 0f && part.axisZ() == 0f)) {
+			matrix.translate(part.pivotX(), part.pivotY(), part.pivotZ());
+			matrix.rotate(new Quaternionf().fromAxisAngleDeg(part.axisX(), part.axisY(), part.axisZ(), part.maxAngle() * progress));
+			matrix.translate(-part.pivotX(), -part.pivotY(), -part.pivotZ());
+		}
+		if (slides) {
+			matrix.translate(part.offsetX() * progress, part.offsetY() * progress, part.offsetZ() * progress);
+		}
+		return matrix;
+	}
+
+	/** How a part (an OBJ group) or a weapon's firing positions are moved by the toggle parts they're children of (asset.PartLinks - "child_parts"/"child_weapons", e.g. a folding or swing wing's ailerons, pylons and missiles), at tickDelta: the toggle parts' own movements composed outermost first. null when it's nobody's child. Either side - toggle progress runs on both. */
+	public org.joml.Matrix4f tudursvehiclemod$getLinkedParentMatrix(String part, String weaponName, float tickDelta) {
+		net.minecraft.resources.Identifier id = this.getVehicleDefinitionId();
+		String parent = part != null ? com.example.tudursvehiclemod.asset.PartLinks.parentOfPart(id, part) : null;
+		if (parent == null && weaponName != null) {
+			parent = com.example.tudursvehiclemod.asset.PartLinks.parentOfWeapon(id, weaponName);
+		}
+		if (parent == null) {
+			return null;
+		}
+		java.util.List<com.example.tudursvehiclemod.asset.TogglePart> chain = new java.util.ArrayList<>();
+		java.util.List<com.example.tudursvehiclemod.asset.TogglePart> toggles = this.getDefinition().toggleParts();
+		while (parent != null && chain.size() < com.example.tudursvehiclemod.asset.PartLinks.MAX_DEPTH) {
+			com.example.tudursvehiclemod.asset.TogglePart found = null;
+			for (com.example.tudursvehiclemod.asset.TogglePart toggle : toggles) {
+				if (toggle.part().equals(parent)) {
+					found = toggle;
+					break;
+				}
+			}
+			if (found == null || chain.contains(found)) {
+				break;
+			}
+			chain.add(found);
+			parent = com.example.tudursvehiclemod.asset.PartLinks.parentOfPart(id, found.part());
+		}
+		if (chain.isEmpty()) {
+			return null;
+		}
+		org.joml.Matrix4f matrix = new org.joml.Matrix4f();
+		for (int i = chain.size() - 1; i >= 0; i--) {
+			com.example.tudursvehiclemod.asset.TogglePart toggle = chain.get(i);
+			matrix.mul(tudursvehiclemod$togglePartMatrix(toggle, this.getTogglePartProgress(toggle.part(), tickDelta)));
+		}
+		return matrix;
+	}
+
 	/** Accumulates each declared PartAnimation's spin phase by degreesPerTick()*getSpinningPartSpeedMultiplier() every tick, instead of spinning at a fixed rate regardless of throttle.. */
 	private void updateSpinningParts() {
 		float speedMultiplier = this.tudursvehiclemod$isDestroyed() ? 0f : getSpinningPartSpeedMultiplier();
@@ -4951,6 +5007,17 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 
 	/** How the named moving part is placed right now, in the model's coordinates: a point on the part at rest, transformed by this, is where it is now - as the model is drawn (client.render.VehicleEntityRenderer) and hit (tudursvehiclemod$isNearAnimatedParts(), whose inverse transforms these are). For a weapon part (with its parent stage, if a child), a toggle part (rotate, slide or slide_rotate, by its progress), a spinning part (with its VTOL nacelle's tilt, if it has one) or a VTOL rotor part; null when the vehicle has no moving part by that name. Works on either side. */
 	public org.joml.Matrix4f tudursvehiclemod$getPartTransform(String name) {
+		// A part moving with a toggle part (asset.PartLinks - on a folding/swing wing): that movement on the outside, its own (if any) inside - as drawn. A plain body group that's a child gets the toggle part's movement alone.
+		org.joml.Matrix4f own = this.tudursvehiclemod$getOwnPartTransform(name);
+		org.joml.Matrix4f linked = name == null ? null : this.tudursvehiclemod$getLinkedParentMatrix(name, null, 1.0f);
+		if (linked == null) {
+			return own;
+		}
+		return own == null ? linked : linked.mul(own);
+	}
+
+	/** tudursvehiclemod$getPartTransform() without the toggle parts a part moves with (asset.PartLinks). */
+	private org.joml.Matrix4f tudursvehiclemod$getOwnPartTransform(String name) {
 		VehicleDefinition def = this.getDefinition();
 		if (def == null || name == null) {
 			return null;
@@ -5358,6 +5425,12 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		// SAME bodyOrientation already computed below for the actual
 		// firing DIRECTION) makes the mount POSITION follow the vehicle's
 		// own full current attitude too, not just its yaw.
+		// A weapon part that's a toggle part's child (asset.PartLinks), or a weapon named in "child_weapons": the firing position moves with the toggle part too - a folding/swing wing's guns and pylons.
+		org.joml.Matrix4f linked = this.tudursvehiclemod$getLinkedParentMatrix(associatedPart.map(com.example.tudursvehiclemod.asset.WeaponPart::part).orElse(null), weapon.weaponName(), 1.0f);
+		if (linked != null) {
+			Vector3f moved = linked.transformPosition((float) weaponOffset.x, (float) weaponOffset.y, (float) weaponOffset.z, new Vector3f());
+			weaponOffset = new Vec3(moved.x, moved.y, moved.z);
+		}
 		Quaternionf bodyOrientation = this.tudursvehiclemod$getBodyOrientation();
 		Vector3f mountOffsetVec = new Vector3f((float) weaponOffset.x, (float) weaponOffset.y, (float) weaponOffset.z);
 		bodyOrientation.transform(mountOffsetVec);

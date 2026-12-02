@@ -95,11 +95,13 @@ public class TvmTestClient implements ClientModInitializer {
 			TvmTest.LOG.info("[tvmtest] FXSCENE t={} tracers={} flares={} elevatorPitchRate={} light@ground={}", fxTicks, tracers, flares, Math.round(deflection * 100) / 100.0,
 					com.example.tudursvehiclemod.client.render.SearchLightIllumination.getLightLevelAt(new net.minecraft.util.math.Vec3d(3600.5, TvmTest.GROUND_Y + 0.5, 3320.5)));
 		}
-		if (fxTicks == 60 || fxTicks == 100 || fxTicks == 140 || fxTicks == 230 || fxTicks == 300 || fxTicks == 420 || fxTicks == 430 || fxTicks == 440 || fxTicks == 450) {
+		boolean wingMode = "wing".equals(System.getProperty("tvmtest.fxscene"));
+		// "wing" (/tvmtest wingshow): before and after the wings move, then done.
+		if (wingMode ? (fxTicks == 50 || fxTicks == 160) : (fxTicks == 60 || fxTicks == 100 || fxTicks == 140 || fxTicks == 230 || fxTicks == 300 || fxTicks == 420 || fxTicks == 430 || fxTicks == 440 || fxTicks == 450)) {
 			String name = "fx-" + System.getProperty("tvmtest.fxscene") + "-" + fxTicks + ".png";
 			net.minecraft.client.util.ScreenshotRecorder.saveScreenshot(client.runDirectory, name, client.getFramebuffer(), 1, text -> TvmTest.LOG.info("[tvmtest] FXSCENE screenshot {}", name));
 		}
-		if (fxTicks >= 520) {
+		if (fxTicks >= (wingMode ? 180 : 520)) {
 			client.scheduleStop();
 		}
 	}

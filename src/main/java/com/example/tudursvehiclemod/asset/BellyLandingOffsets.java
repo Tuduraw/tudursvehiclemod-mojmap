@@ -131,6 +131,8 @@ public final class BellyLandingOffsets {
 		Set<String> animated = animatedPartNames(def);
 		ElevatorParts.of(vehicleId).forEach(part -> animated.add(part.part()));
 		ElevatorParts.rudders(vehicleId).forEach(part -> animated.add(part.part()));
+		// Groups moving with a toggle part (PartLinks) aren't the static body either.
+		animated.addAll(PartLinks.of(vehicleId).parentOfPart().keySet());
 		Map<String, TogglePart> gearByName = new HashMap<>();
 		for (TogglePart part : gearParts) {
 			gearByName.put(part.part(), part);
@@ -182,21 +184,11 @@ public final class BellyLandingOffsets {
 		Vector3f point = new Vector3f();
 		for (Map.Entry<String, Set<Integer>> entry : gearVertices.entrySet()) {
 			TogglePart part = gearByName.get(entry.getKey());
-			// The pose the gear is drawn in with the gear down (VehicleEntityRenderer): a landing_gear part as modelled, a landing_gear_reversed one at the far end of its movement.
-			float progress = "landing_gear_reversed".equals(part.trigger()) ? 1f : 0f;
-			Quaternionf rotation = progress == 0f || (part.axisX() == 0f && part.axisY() == 0f && part.axisZ() == 0f)
-					? new Quaternionf() : new Quaternionf().fromAxisAngleDeg(part.axisX(), part.axisY(), part.axisZ(), part.maxAngle() * progress);
+			// The pose the gear is drawn in with the gear down (gear progress 0): a landing_gear part as modelled, a landing_gear_reversed one at the far end of its movement - the renderer's own matrix (AbstractVehicleEntity.tudursvehiclemod$togglePartMatrix() turns a reversed part round itself).
+			org.joml.Matrix4f pose = com.example.tudursvehiclemod.entity.AbstractVehicleEntity.tudursvehiclemod$togglePartMatrix(part, 0f);
 			for (int index : entry.getValue()) {
 				float[] v = vertices.get(index);
-				point.set(v[0], v[1], v[2]);
-				if (!"slide".equals(part.mode())) {
-					point.sub(part.pivotX(), part.pivotY(), part.pivotZ());
-					rotation.transform(point);
-					point.add(part.pivotX(), part.pivotY(), part.pivotZ());
-				}
-				if ("slide".equals(part.mode()) || "slide_rotate".equals(part.mode())) {
-					point.add(part.offsetX() * progress, part.offsetY() * progress, part.offsetZ() * progress);
-				}
+				pose.transformPosition(v[0], v[1], v[2], point);
 				gearMinY = Math.min(gearMinY, point.y);
 			}
 		}

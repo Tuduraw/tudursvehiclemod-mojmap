@@ -681,7 +681,8 @@ How it behaves once tilted:
     hatch, a canopy, landing gear), a `spinning_parts` part or a VTOL rotor
     part. `center` and `size` are given in model coordinates with the part
     at its resting position, and the box moves as the part turns, slides or
-    opens. A name no moving part has leaves the box fixed to the body
+    opens. A part named in a toggle part's `child_parts` follows that
+    toggle part's movement too. A name no moving part has leaves the box fixed to the body
 - A hit inside a box uses that box's values in place of the vehicle's own
   `armor_damage_factor` and `armor_min_damage` (`armor_max_damage` still
   caps it). A hit outside every box uses only the vehicle's own settings,
@@ -994,6 +995,18 @@ Fields for each element:
 - **Example**:
   ```json
   { "part": "$wing_l", "trigger": "wing_fold", "wing_sweep": { "variable_sweep_wing": true, "sweep_wing_speed": 2.5 } }
+  ```
+
+### `child_parts` / `child_weapons`
+- **Format**: arrays of strings (default: empty)
+- **Description**: Unique to this mod. Child parts (OBJ part names) and
+  weapons (`weapons` `weapon_name`) that move along with this part. Meant
+  for the ailerons, pylons, missiles and weapons on a folding or
+  variable-sweep wing (`trigger: wing_fold`), but any toggle part can
+  have them. See `Readme_Vehicle_Aircraft.md` for details.
+- **Example**:
+  ```json
+  { "part": "$wing_l", "trigger": "wing_fold", "child_parts": ["$aileron_l", "$pylon_l", "$aam_l"], "child_weapons": ["aim9_l"] }
   ```
 
 At spawn time, a hatch (including `$hatch`-family parts and any part
