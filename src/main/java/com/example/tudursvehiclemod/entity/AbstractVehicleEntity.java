@@ -148,7 +148,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 	private static final EntityDataAccessor<Boolean> SEARCH_LIGHT_ON =
 			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.BOOLEAN);
 
-	/** One flag covering every NavLightPart in the definition at once, the same "one switch for the whole set" shape SEARCH_LIGHT_ON already uses - a real aircraft's own nav-light switch works the same way (one switch, not one per bulb). Defaults to on, matching how nav/aviation lights are normally left on during ordinary operation and only switched off for the specific situations (combat, parked, etc.) the direct requirement named. */
+	/** One flag covering every NavLightPart in the definition at once, the same "one switch for the whole set" shape SEARCH_LIGHT_ON already uses - a real aircraft's own nav-light switch works the same way (one switch, not one per bulb). Off when a vehicle is spawned (and for one saved before the switch existed) - the pilot switches them on; saved with the vehicle ("NavLightsOn"). */
 	private static final EntityDataAccessor<Boolean> NAV_LIGHTS_ON =
 			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.BOOLEAN);
 
@@ -1096,7 +1096,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		builder.define(HEALTH, -1.0f);
 		builder.define(DESTROYED, false);
 		builder.define(SEARCH_LIGHT_ON, false);
-		builder.define(NAV_LIGHTS_ON, true);
+		builder.define(NAV_LIGHTS_ON, false);
 		builder.define(SEARCH_LIGHT_LAST_YAW, Float.NaN);
 		builder.define(SEARCH_LIGHT_LAST_PITCH, Float.NaN);
 		builder.define(SINK_PATTERN, 0);
@@ -10735,7 +10735,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		this.entityData.set(HEALTH, view.getFloatOr("Health", this.getDefinition().maxHealth()));
 		this.entityData.set(DESTROYED, view.getBooleanOr("Destroyed", false));
 		this.entityData.set(SEARCH_LIGHT_ON, view.getBooleanOr("SearchLightOn", false));
-		this.entityData.set(NAV_LIGHTS_ON, view.getBooleanOr("NavLightsOn", true));
+		this.entityData.set(NAV_LIGHTS_ON, view.getBooleanOr("NavLightsOn", false));
 		// This was never actually persisted at all, so it silently reset to its own default (empty string, decoding to every seat unassigned/-1) on any entity reload.
 		this.entityData.set(SEAT_ASSIGNMENTS, view.getStringOr("SeatAssignments", ""));
 		// See writeCustomData()'s own identical note for the full reasoning.

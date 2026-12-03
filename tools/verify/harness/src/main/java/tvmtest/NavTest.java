@@ -8,7 +8,7 @@ import net.minecraft.util.math.Vec3d;
 
 /** nav_light_parts and the left/right input as other players see it.
  * <ul>
- * <li>/tvmtest navlight "&lt;vehicle&gt;" (server): at (3500, 3100) on the ground, each nav light's position (AbstractVehicleEntity.tudursvehiclemod$getModelPointWorld(), what SearchLightIllumination lights from) at yaw 0/90/180/-45 and pitch 30, against the pivot turned by hand ("NAVLIGHT … err" - 0 expected; "old" - how far off the unturned position the lights used to be at was); then with the wings swept (tryToggleWingFold, a nav light that's a child of the wing moves with it); and the left/right input the server reports for everyone (setSyncedSidewaysInput → tudursvehiclemod$getVisualSidewaysInput()).</li>
+ * <li>/tvmtest navlight "&lt;vehicle&gt;" (server): at (3500, 3100) on the ground, the lights switch when spawned (off) and after one toggle ("NAVLIGHT switch"), each nav light's position (AbstractVehicleEntity.tudursvehiclemod$getModelPointWorld(), what SearchLightIllumination lights from) at yaw 0/90/180/-45 and pitch 30, against the pivot turned by hand ("NAVLIGHT … err" - 0 expected; "old" - how far off the unturned position the lights used to be at was); then with the wings swept (tryToggleWingFold, a nav light that's a child of the wing moves with it); and the left/right input the server reports for everyone (setSyncedSidewaysInput → tudursvehiclemod$getVisualSidewaysInput()).</li>
  * <li>/tvmtest navshow &lt;player&gt; "&lt;vehicle&gt;": at midnight, the vehicle on the ground at (3600, 3300) with its nav lights on, the player behind its left wing looking at it; left/right input +1 from tick 40, -1 from 120, 0 from 200 (set on the server, as a pilot's would be), replaced by one heading 90 at 220 (a grounded aircraft holds the heading it settled at), wings swept at 300. For a client (-Dtvmtest.fxscene=nav, not riding) to log and photograph (TvmTestClient).</li>
  * </ul> */
 final class NavTest {
@@ -27,6 +27,10 @@ final class NavTest {
 		}
 		try {
 			AbstractVehicleEntity v = t.spawn(world, Identifier.of(vehicleId), new Vec3d(X, TvmTest.GROUND_Y, Z));
+			// The lights switch: off when spawned, on after one toggle (as Alt + the search light key).
+			boolean spawnedLit = v.tudursvehiclemod$areNavLightsOn();
+			v.tudursvehiclemod$toggleNavLights();
+			TvmTest.LOG.info("[tvmtest] NAVLIGHT switch spawned={} toggled={}", spawnedLit, v.tudursvehiclemod$areNavLightsOn());
 			float scale = v.getDefinition().scale();
 			for (float yaw : new float[] {0f, 90f, 180f, -45f}) {
 				v.setYaw(yaw);

@@ -1204,7 +1204,8 @@ Fields for each element:
   fixed-point light source (for navigation lights) with no cone-shaped
   spread or steering at all. Lit while the lights switch (Alt + the
   searchlight key, all lights together) is on and the vehicle isn't
-  destroyed. Each element:
+  destroyed. The switch is off (lights out) when the vehicle is
+  spawned, and is saved with the vehicle. Each element:
   - `part` (required): the lamp's OBJ part name. While lit, this part is
     drawn full bright, whatever the light around it. Put it in a toggle
     part's `child_parts` and the lamp and its light move with that part.
