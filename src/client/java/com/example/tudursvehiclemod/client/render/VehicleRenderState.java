@@ -6,6 +6,8 @@ import net.minecraft.resources.Identifier;
 /** 1.21.9+ split entity rendering into two steps: updateRenderState() copies whatever the renderer needs off the entity.. */
 public class VehicleRenderState extends EntityRenderState {
 	public Identifier model;
+	/** The vehicle definition's id - what the renderer's part caches are kept by (vehicles sharing a model can still have different parts). */
+	public Identifier definitionId;
 	public Identifier texture;
 	public float scale = 1.0f;
 	public float yaw;
@@ -86,12 +88,9 @@ public class VehicleRenderState extends EntityRenderState {
 
 	/** AddPartSteeringWheel - see SteeringWheelPart's own doc. */
 	public java.util.List<com.example.tudursvehiclemod.asset.SteeringWheelPart> steeringWheelParts = java.util.List.of();
-	/** Elevators (asset.ElevatorParts) and each one's rotation about its own pivot this frame. */
-	public java.util.List<com.example.tudursvehiclemod.asset.ElevatorPart> elevatorParts = java.util.List.of();
-	public java.util.Map<String, org.joml.Quaternionf> elevatorPartRotation = java.util.Map.of();
-	/** Rudders (asset.ElevatorParts.rudders()) and each one's rotation about its own pivot this frame. */
-	public java.util.List<com.example.tudursvehiclemod.asset.ElevatorPart> rudderParts = java.util.List.of();
-	public java.util.Map<String, org.joml.Quaternionf> rudderPartRotation = java.util.Map.of();
+	/** Elevators and rudders (asset.ElevatorParts), and each one's rotation about its own pivot this frame (the same order). */
+	public java.util.List<com.example.tudursvehiclemod.asset.ElevatorPart> controlSurfaces = java.util.List.of();
+	public java.util.List<org.joml.Quaternionf> controlSurfaceRotations = java.util.List.of();
 	/** Groups moving with a toggle part (asset.PartLinks "child_parts") and that movement this frame (AbstractVehicleEntity.tudursvehiclemod$getLinkedParentMatrix()). */
 	public java.util.Map<String, org.joml.Matrix4f> linkedPartMatrices = java.util.Map.of();
 	/** part name -> this steering wheel's own current rotation, captured this frame. */

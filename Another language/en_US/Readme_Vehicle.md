@@ -128,6 +128,41 @@ Under each field's own heading, an actual example entry is given as
   "turn_speed": 3.5
   ```
 
+### `roll_rate` / `max_roll` / `roll_response` (roll)
+- **Format**: float (each default: the vehicle type's own value - see
+  the table). Unique to this mod
+- **Description**: Tunes how the vehicle rolls (banks) with the
+  left/right keys. Each one left out keeps its type's usual value.
+  - `roll_rate` (degrees a tick, 0-90): how fast it rolls
+  - `max_roll` (degrees, 0-180): the most it rolls. For an aircraft and
+    a helicopter in manual mode, a bank limit - left out, none (it can
+    roll right round). For a helicopter otherwise, a ship and a
+    submarine on the surface, how far the left/right keys lean it
+  - `roll_response` (0.001-1): how quickly the roll catches up with the
+    keys - 1 at once, lower more slowly
+- **Defaults by type, and what each applies to**:
+
+  | Type | `roll_rate` | `max_roll` | `roll_response` |
+  |---|---|---|---|
+  | Aircraft (a VTOL flying as one and drones too) | 6 (also how fast an autopilot's turn banks in) | none (an autopilot's turns bank 75 at most, and no further than this) | 0.2 (of the roll rate) |
+  | Helicopter (normal mode) | not used | 20 | 0.2 |
+  | Helicopter (manual mode) | 6 | none | 0.15 (of the roll rate) |
+  | Ship | not used | 8 | 0.0513 |
+  | Submarine (on the surface) | not used | 8 | 0.0513 |
+
+  A ground vehicle's (car, tank...) roll follows the slope of the
+  ground and uses none of them.
+- **Notes**: an aircraft with a `max_roll` stops rolling at it, and the
+  levelling about 5 seconds after letting go of the keys stays within it
+  too (level, for a limit under 90). An aircraft's autopilot turns more
+  gently the shallower its bank
+- **Example** (a big aircraft that rolls slowly, no further than 45):
+  ```json
+  "roll_rate": 3.0,
+  "max_roll": 45.0,
+  "roll_response": 0.5
+  ```
+
 ### `step_height`
 - **Format**: float (default: `1.0`)
 - **Description**: The height of a step/ledge that can be automatically

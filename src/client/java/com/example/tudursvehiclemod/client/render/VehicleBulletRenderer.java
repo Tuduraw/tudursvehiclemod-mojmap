@@ -29,11 +29,8 @@ public class VehicleBulletRenderer extends ThrownItemRenderer<VehicleProjectileE
 	@Override
 	public void extractRenderState(VehicleProjectileEntity entity, ThrownItemRenderState state, float tickProgress) {
 		super.extractRenderState(entity, state, tickProgress);
-		// Just after firing, from the muzzle where this client shows the vehicle (ProjectileLaunchCompensation).
-		net.minecraft.world.phys.Vec3 launch = ProjectileLaunchCompensation.offset(entity, tickProgress);
-		state.x += launch.x;
-		state.y += launch.y;
-		state.z += launch.z;
+		// Just after firing, from the muzzle where this client shows the vehicle.
+		ProjectileLaunchCompensation.apply(entity, state, tickProgress);
 		if (state instanceof State glowState) {
 			ProjectileGlowRenderer.extract(entity, glowState.glow, state.x, state.y, state.z, tickProgress);
 		}

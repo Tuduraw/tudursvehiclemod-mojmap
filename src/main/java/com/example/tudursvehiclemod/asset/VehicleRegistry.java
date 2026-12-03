@@ -8,11 +8,14 @@ import net.minecraft.resources.Identifier;
 public final class VehicleRegistry {
 
 	private static Map<Identifier, VehicleDefinition> DEFINITIONS = Map.of();
+	/** Counts setAll() calls - something that keeps what it works out from the definitions (client.render.VehicleEntityRenderer's part caches) starts again when it changes. */
+	private static volatile int generation;
 
 	private VehicleRegistry() {}
 
 	public static void setAll(Map<Identifier, VehicleDefinition> definitions) {
 		DEFINITIONS = Map.copyOf(definitions);
+		generation++;
 		// /reload reads the models again: every in-memory model cache is dropped first (they used to last until the game was restarted, so an edited OBJ never showed up in hit detection). The track roller cache files on disk are kept - see ServerObjModelTrackRollerBounds.clearCache().
 		ServerObjModelHitboxes.clearCaches();
 		ServerObjModelTrackRollerBounds.clearCache();
@@ -80,6 +83,11 @@ public final class VehicleRegistry {
 			}
 		}
 		return Optional.empty();
+	}
+
+	/** How many times the definitions have been (re)loaded - see generation. */
+	public static int generation() {
+		return generation;
 	}
 
 	public static Map<Identifier, VehicleDefinition> getAll() {

@@ -45,7 +45,7 @@ public class WorldRendererLightmapMixin {
 		var config = com.example.tudursvehiclemod.client.VehicleModClient.getConfig();
 		boolean dynamicLight = config != null && "dynamic_light".equals(config.searchLightMode);
 		// getLightLevelAt() early-outs on an empty light list, so a world with no lit search light in it pays almost nothing for this being here at all - which matters, because this is called for a very large number of positions per frame.
-		// Burning illumination rounds (asset.WeaponEffects) light the terrain in either mode - only they, outside "dynamic_light" (SearchLightIllumination.tudursvehiclemod$applyFlareChunkRebuild()).
+		// Burning illumination rounds (asset.WeaponEffects) light the terrain in either mode - only they, outside "dynamic_light" (their sections rebuilt by SearchLightIllumination.FLARE_REBUILDS).
 		int searchLightLevel = dynamicLight ? SearchLightIllumination.getLightLevelAt(Vec3.atCenterOf(pos)) : SearchLightIllumination.getFlareLightLevelAt(Vec3.atCenterOf(pos));
 		if (searchLightLevel <= 0) {
 			return;

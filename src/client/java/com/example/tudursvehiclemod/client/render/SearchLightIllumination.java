@@ -106,7 +106,7 @@ public final class SearchLightIllumination {
 				cones.add(new ActiveCone(origin, direction,
 						effectiveLength, Math.cos(halfAngle), brightness));
 
-				// A light at the origin itself - entities in either searchLightMode, the terrain in "dynamic_light" (tudursvehiclemod$applyPointLightRebuild()).
+				// A light at the origin itself - entities in either searchLightMode, the terrain in "dynamic_light" (POINT_LIGHT_REBUILDS).
 				if (pointLights == null) {
 					pointLights = new ArrayList<>();
 				}
@@ -145,16 +145,16 @@ public final class SearchLightIllumination {
 				overlays = null;
 			}
 		}
-		// Separate lighting feature - navigation/aviation lights ("航海灯や航空灯などを表現するための機能") - later corrected to require an on/off switch after all ("灯火は消せる必要があります。特にこのmodは軍用機や軍艦も含むので、それらが戦闘中にも常時光っているわけにはいきません..駐機中などの消灯させたいシチュエーションは存在します"): every vehicle's own nav lights contribute point lights, gated on tudursvehiclemod$areNavLightsOn() (one switch for the whole set, same shape as the search light's own), merged into the SAME activePointLights list and the SAME always-on real-lighting chunk set as the search light origin, since both are simple point lights sharing one lighting mechanism - see NavLightPart's own doc.
+		// Navigation lights (asset.NavLightPart), on their own switch (tudursvehiclemod$areNavLightsOn()): point lights like the search light origins (entities in either searchLightMode, the terrain in "dynamic_light"), and their colour on the surfaces around them as block overlays, in either mode - the light level itself is colourless.
 		for (var entity : client.level.entitiesForRendering()) {
 			// Same destroyed-vehicle gate as the search light loop above, for the identical reason - see that loop's own note.
 			if (!(entity instanceof AbstractVehicleEntity vehicle) || vehicle.tudursvehiclemod$isDestroyed()
 					|| !vehicle.tudursvehiclemod$areNavLightsOn()) {
 				continue;
 			}
-			// The surfaces around the lights take their colour (block overlays, in either searchLightMode - the light level the terrain and entities take is colourless), only near the camera.
+			// Overlays only near the camera; added to the search lights' own for this vehicle, under the same cap.
 			boolean navOverlays = recomputeOverlays && vehicle.distanceToSqr(cameraPos) <= NAV_LIGHT_OVERLAY_MAX_DISTANCE * NAV_LIGHT_OVERLAY_MAX_DISTANCE;
-			List<BlockOverlay> navOverlayList = null;
+			List<BlockOverlay> vehicleOverlays = overlaysByVehicle == null ? null : overlaysByVehicle.get(vehicle);
 			for (var navLight : vehicle.getDefinition().navLightParts()) {
 				int alpha = (navLight.colorArgb() >>> 24) & 0xFF;
 				if (alpha == 0) {
@@ -168,25 +168,15 @@ public final class SearchLightIllumination {
 				}
 				pointLights.add(new ActivePointLight(position, SEARCH_LIGHT_ORIGIN_POINT_LIGHT_RADIUS, brightness));
 				if (navOverlays) {
-					navOverlayList = tudursvehiclemod$collectPointLightOverlays(client, position, SEARCH_LIGHT_ORIGIN_POINT_LIGHT_RADIUS,
-							navLight.colorArgb() & 0xFFFFFF, brightness * tudursvehiclemod$blockBrightnessMultiplier() * NAV_LIGHT_OVERLAY_STRENGTH, navOverlayList);
+					vehicleOverlays = tudursvehiclemod$collectPointLightOverlays(client, position, SEARCH_LIGHT_ORIGIN_POINT_LIGHT_RADIUS,
+							navLight.colorArgb() & 0xFFFFFF, brightness * tudursvehiclemod$blockBrightnessMultiplier() * NAV_LIGHT_OVERLAY_STRENGTH, vehicleOverlays);
 				}
 			}
-			if (navOverlayList != null && !navOverlayList.isEmpty()) {
+			if (vehicleOverlays != null && !vehicleOverlays.isEmpty()) {
 				if (overlaysByVehicle == null) {
 					overlaysByVehicle = new java.util.HashMap<>();
 				}
-				List<BlockOverlay> existing = overlaysByVehicle.get(vehicle);
-				if (existing == null) {
-					overlaysByVehicle.put(vehicle, navOverlayList);
-				} else {
-					for (BlockOverlay overlay : navOverlayList) {
-						if (existing.size() >= SEARCH_LIGHT_MAX_TOTAL_OVERLAYS) {
-							break;
-						}
-						existing.add(overlay);
-					}
-				}
+				overlaysByVehicle.put(vehicle, vehicleOverlays);
 			}
 		}
 		// Tracer rounds and burning illumination rounds (entity.projectile.VehicleProjectileEntity, asset.WeaponEffects).
@@ -209,17 +199,9 @@ public final class SearchLightIllumination {
 					flares = new ArrayList<>();
 				}
 				flares.add(new ActiveFlare(position, radius, brightness));
-				// Real terrain lighting, in either searchLightMode (WorldRendererLightmapMixin): the sections within its reach are rebuilt as it drifts (tudursvehiclemod$applyFlareChunkRebuild()).
-				flareSignature = flareSignature * 31 + net.minecraft.core.BlockPos.containing(position).asLong() * 16 + Math.round(brightness * 15);
-				int reach = (int) Math.ceil(radius);
-				for (int dx = -reach; dx <= reach + 15; dx += 16) {
-					for (int dy = -reach; dy <= reach + 15; dy += 16) {
-						for (int dz = -reach; dz <= reach + 15; dz += 16) {
-							flareSections.add(net.minecraft.core.SectionPos.of(net.minecraft.core.BlockPos.containing(
-									position.x + Math.min(dx, reach), position.y + Math.min(dy, reach), position.z + Math.min(dz, reach))).asLong());
-						}
-					}
-				}
+				// Real terrain lighting, in either searchLightMode (WorldRendererLightmapMixin): the sections within its reach are rebuilt as it drifts (FLARE_REBUILDS).
+				tudursvehiclemod$addSectionsWithin(client.level, position, radius, flareSections);
+				flareSignature = tudursvehiclemod$signatureStep(flareSignature, position, brightness);
 			} else if (round.tudursvehiclemod$getTracerColor() != 0 && round.tudursvehiclemod$getTracerLight() > 0) {
 				int light = round.tudursvehiclemod$getTracerLight();
 				if (tracerLights == null) {
@@ -234,7 +216,7 @@ public final class SearchLightIllumination {
 		}
 		activeTracerLights = tracerLights == null ? List.of() : tracerLights;
 		activeFlares = flares == null ? List.of() : flares;
-		tudursvehiclemod$applyFlareChunkRebuild(flareSections, flareSignature);
+		FLARE_REBUILDS.update(client, flareSections, flareSignature);
 
 		activeCones = cones == null ? List.of() : cones;
 		activePointLights = pointLights == null ? List.of() : pointLights;
@@ -252,7 +234,13 @@ public final class SearchLightIllumination {
 		}
 
 		// A search light's own origin point and the nav lights light the terrain in "dynamic_light" mode (WorldRendererLightmapMixin) - their sections are rebuilt as they move. In "beam" mode the terrain doesn't take them (that mode never waits on chunk rebuilds; the nav lights' colour reaches the surfaces as block overlays instead) - an empty list there rebuilds whatever "dynamic_light" lit last, back to dark.
-		tudursvehiclemod$applyPointLightRebuild(client, chunkRebuildMode ? activePointLights : List.of());
+		java.util.Set<Long> pointLightSections = new java.util.HashSet<>();
+		long pointLightSignature = 0;
+		for (ActivePointLight light : chunkRebuildMode ? activePointLights : List.<ActivePointLight>of()) {
+			tudursvehiclemod$addSectionsWithin(client.level, light.position(), light.radius(), pointLightSections);
+			pointLightSignature = tudursvehiclemod$signatureStep(pointLightSignature, light.position(), light.brightness());
+		}
+		POINT_LIGHT_REBUILDS.update(client, pointLightSections, pointLightSignature);
 
 		if (chunkRebuildMode && config != null) {
 			tudursvehiclemod$applyChunkRebuild(touchedChunks, config.searchLightChunkRebuildIntervalTicks);
@@ -290,96 +278,73 @@ public final class SearchLightIllumination {
 	/** Per-call throttle for tudursvehiclemod$applyChunkRebuild() - see that method's own doc. */
 	private static int tudursvehiclemod$chunkRebuildTickCounter = 0;
 
-	/** Rebuilds the sections the point lights (search light origins, nav lights) reach, so the terrain takes their light in ("dynamic_light" mode, WorldRendererLightmapMixin). Only the sections within a light's radius that hold any blocks (an airborne aircraft's lights rebuild nothing), only when something changed - a light moved to another block, brightened or dimmed a level, appeared or went out - and at most every POINT_LIGHT_REBUILD_INTERVAL_TICKS while they keep moving. The sections lit last time and not now are rebuilt too, back to dark. */
-	private static void tudursvehiclemod$applyPointLightRebuild(Minecraft client, List<ActivePointLight> lights) {
-		tudursvehiclemod$pointLightRebuildTickCounter++;
-		var world = client.level;
-		if (world == null) {
-			return;
+	/** Keeps the chunk sections a set of moving lights reaches rebuilt, so the terrain takes their light in (WorldRendererLightmapMixin): rebuilt only when something changed - a light moved to another block, brightened or dimmed a level, appeared or went out - and at most every intervalTicks while they keep changing. The sections lit last time and not now are rebuilt too, back to dark. */
+	private static final class SectionRebuilds {
+		private final int intervalTicks;
+		private int ticksSinceRebuild;
+		private long lastSignature;
+		private java.util.Set<Long> previous = java.util.Set.of();
+
+		SectionRebuilds(int intervalTicks) {
+			this.intervalTicks = intervalTicks;
 		}
-		long signature = lights.size();
-		for (ActivePointLight light : lights) {
-			signature = signature * 31 + net.minecraft.core.BlockPos.containing(light.position()).asLong() * 16 + Math.round(Math.min(1f, light.brightness()) * 15);
+
+		/** sections: what the lights reach now (tudursvehiclemod$addSectionsWithin()); signature: the lights themselves (tudursvehiclemod$signatureStep()). Every tick. */
+		void update(Minecraft client, java.util.Set<Long> sections, long signature) {
+			this.ticksSinceRebuild++;
+			if (signature == this.lastSignature && sections.equals(this.previous)) {
+				return;
+			}
+			if (this.ticksSinceRebuild < this.intervalTicks && !sections.isEmpty()) {
+				return;
+			}
+			java.util.Set<Long> toRebuild = new java.util.HashSet<>(sections);
+			toRebuild.addAll(this.previous);
+			for (long section : toRebuild) {
+				net.minecraft.core.SectionPos pos = net.minecraft.core.SectionPos.of(section);
+				client.levelRenderer.setSectionDirty(pos.x(), pos.y(), pos.z());
+			}
+			this.previous = sections;
+			this.lastSignature = signature;
+			this.ticksSinceRebuild = 0;
 		}
-		if (signature == tudursvehiclemod$lastPointLightSignature) {
-			return;
-		}
-		if (tudursvehiclemod$pointLightRebuildTickCounter < POINT_LIGHT_REBUILD_INTERVAL_TICKS && !lights.isEmpty()) {
-			return;
-		}
-		java.util.Set<Long> sections = new java.util.HashSet<>();
-		for (ActivePointLight light : lights) {
-			// One block more than the radius: a block face just outside it samples its light at the air beside it, just inside.
-			double reach = light.radius() + 1.0;
-			Vec3 p = light.position();
-			int minX = net.minecraft.core.SectionPos.blockToSectionCoord(Mth.floor(p.x - reach));
-			int maxX = net.minecraft.core.SectionPos.blockToSectionCoord(Mth.floor(p.x + reach));
-			int minY = net.minecraft.core.SectionPos.blockToSectionCoord(Mth.floor(p.y - reach));
-			int maxY = net.minecraft.core.SectionPos.blockToSectionCoord(Mth.floor(p.y + reach));
-			int minZ = net.minecraft.core.SectionPos.blockToSectionCoord(Mth.floor(p.z - reach));
-			int maxZ = net.minecraft.core.SectionPos.blockToSectionCoord(Mth.floor(p.z + reach));
-			for (int x = minX; x <= maxX; x++) {
-				for (int z = minZ; z <= maxZ; z++) {
-					if (!world.hasChunk(x, z)) {
+	}
+
+	/** The search light origins' and nav lights' sections ("dynamic_light" only) - a taxiing vehicle's lights trail by at most 4 ticks. */
+	private static final SectionRebuilds POINT_LIGHT_REBUILDS = new SectionRebuilds(4);
+	/** The burning flares' sections (either mode) - they light a wide area and drift slowly. */
+	private static final SectionRebuilds FLARE_REBUILDS = new SectionRebuilds(10);
+
+	/** Adds the sections (SectionPos.asLong()) within radius of position that have any blocks - an airborne light rebuilds nothing. One block further than the radius: a block face just outside it samples its light at the air beside it, just inside. */
+	private static void tudursvehiclemod$addSectionsWithin(net.minecraft.client.multiplayer.ClientLevel world, Vec3 position, double radius, java.util.Set<Long> into) {
+		double reach = radius + 1.0;
+		int minX = net.minecraft.core.SectionPos.blockToSectionCoord(Mth.floor(position.x - reach));
+		int maxX = net.minecraft.core.SectionPos.blockToSectionCoord(Mth.floor(position.x + reach));
+		int minY = net.minecraft.core.SectionPos.blockToSectionCoord(Mth.floor(position.y - reach));
+		int maxY = net.minecraft.core.SectionPos.blockToSectionCoord(Mth.floor(position.y + reach));
+		int minZ = net.minecraft.core.SectionPos.blockToSectionCoord(Mth.floor(position.z - reach));
+		int maxZ = net.minecraft.core.SectionPos.blockToSectionCoord(Mth.floor(position.z + reach));
+		for (int x = minX; x <= maxX; x++) {
+			for (int z = minZ; z <= maxZ; z++) {
+				if (!world.hasChunk(x, z)) {
+					continue;
+				}
+				var chunk = world.getChunk(x, z);
+				for (int y = minY; y <= maxY; y++) {
+					int index = world.getSectionIndexFromSectionY(y);
+					if (index < 0 || index >= chunk.getSectionsCount() || chunk.getSection(index).hasOnlyAir()) {
 						continue;
 					}
-					var chunk = world.getChunk(x, z);
-					for (int y = minY; y <= maxY; y++) {
-						int index = world.getSectionIndexFromSectionY(y);
-						if (index < 0 || index >= chunk.getSectionsCount() || chunk.getSection(index).hasOnlyAir()) {
-							continue;
-						}
-						sections.add(net.minecraft.core.SectionPos.asLong(x, y, z));
-					}
+					into.add(net.minecraft.core.SectionPos.asLong(x, y, z));
 				}
 			}
 		}
-		java.util.Set<Long> toRebuild = new java.util.HashSet<>(sections);
-		toRebuild.addAll(tudursvehiclemod$previousPointLightSections);
-		for (long section : toRebuild) {
-			net.minecraft.core.SectionPos pos = net.minecraft.core.SectionPos.of(section);
-			client.levelRenderer.setSectionDirty(pos.x(), pos.y(), pos.z());
-		}
-		tudursvehiclemod$previousPointLightSections = sections;
-		tudursvehiclemod$lastPointLightSignature = signature;
-		tudursvehiclemod$pointLightRebuildTickCounter = 0;
 	}
 
-	/** At most this often (ticks) while the point lights keep moving - a taxiing vehicle's lights trail by at most this much. */
-	private static final int POINT_LIGHT_REBUILD_INTERVAL_TICKS = 4;
-	private static int tudursvehiclemod$pointLightRebuildTickCounter;
-	private static long tudursvehiclemod$lastPointLightSignature;
-	private static java.util.Set<Long> tudursvehiclemod$previousPointLightSections = java.util.Set.of();
-
-	/** Rebuilds the sections burning flares light (asset.WeaponEffects), so the terrain takes their light in (WorldRendererLightmapMixin) - in either searchLightMode, since a flare lights a wide area that the "beam" mode's block overlays couldn't cover well. Only when something changed - a flare moved to another block, brightened or dimmed a level, appeared or went out - and at most every FLARE_REBUILD_INTERVAL_TICKS: a flare drifts down about a block a second, so this rebuilds about once a second while one burns. The sections lit last time and not now are rebuilt too, back to dark, as the beams' own are. */
-	private static void tudursvehiclemod$applyFlareChunkRebuild(java.util.Set<Long> sections, long signature) {
-		tudursvehiclemod$flareRebuildTickCounter++;
-		if (signature == tudursvehiclemod$lastFlareSignature && sections.equals(tudursvehiclemod$previousFlareSections)) {
-			return;
-		}
-		if (tudursvehiclemod$flareRebuildTickCounter < FLARE_REBUILD_INTERVAL_TICKS && !sections.isEmpty()) {
-			return;
-		}
-		var world = Minecraft.getInstance().level;
-		if (world == null) {
-			return;
-		}
-		java.util.Set<Long> toRebuild = new java.util.HashSet<>(sections);
-		toRebuild.addAll(tudursvehiclemod$previousFlareSections);
-		for (long section : toRebuild) {
-			net.minecraft.core.SectionPos pos = net.minecraft.core.SectionPos.of(section);
-			// Section coordinates (it marks that section and its neighbours).
-			world.setSectionDirtyWithNeighbors(pos.x(), pos.y(), pos.z());
-		}
-		tudursvehiclemod$previousFlareSections = sections;
-		tudursvehiclemod$lastFlareSignature = signature;
-		tudursvehiclemod$flareRebuildTickCounter = 0;
+	/** What a set of lights looks like to the terrain, one light at a time: its block and light level (0-15) folded into signature. */
+	private static long tudursvehiclemod$signatureStep(long signature, Vec3 position, float brightness) {
+		return signature * 31 + net.minecraft.core.BlockPos.containing(position).asLong() * 16 + Math.round(Math.min(1f, brightness) * 15) + 1;
 	}
-
-	private static final int FLARE_REBUILD_INTERVAL_TICKS = 10;
-	private static int tudursvehiclemod$flareRebuildTickCounter;
-	private static long tudursvehiclemod$lastFlareSignature;
-	private static java.util.Set<Long> tudursvehiclemod$previousFlareSections = java.util.Set.of();
 
 	private static int tudursvehiclemod$pointLightLevel(ActivePointLight pointLight, Vec3 pos) {
 		double distance = pos.distanceTo(pointLight.position());

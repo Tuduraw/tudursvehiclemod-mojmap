@@ -42,8 +42,4 @@ public record WeaponEffects(
 	public boolean hasTracers() {
 		return this.tracerRatio > 0;
 	}
-
-	public boolean hasIllumination() {
-		return this.illuminationTicks >= 0;
-	}
 }

@@ -540,11 +540,12 @@ public class SubmarineEntity extends AbstractVehicleEntity implements FreeCamera
 				float step = THROTTLE_STEP * this.getDefinition().throttleUpDown().orElse(1.0f);
 				float input = this.getSyncedThrottleInput();
 				if (input > 0) {
-					next = Math.min(Math.min(MAX_FORWARD_THROTTLE, engineCap), current + step);
+					next = Math.min(MAX_FORWARD_THROTTLE, current + step);
 				} else if (input < 0) {
-					next = Math.max(Math.max(this.getDefinition().reverseThrottle(), -engineCap), current - step);
+					next = Math.max(this.getDefinition().reverseThrottle(), current - step);
 				}
 				if (engineCap < 1f) {
+					// No further than the damaged engine gives, either way - down to it at once if it's already beyond.
 					next = Mth.clamp(next, -engineCap, engineCap);
 				}
 				if ((current > 0 && next <= 0 && input < 0) || (current < 0 && next >= 0 && input > 0)) {
@@ -942,7 +943,7 @@ public class SubmarineEntity extends AbstractVehicleEntity implements FreeCamera
 			// Unlike every other vehicle type's own version of this same "skip local physics recomputation, but still apply move() with the network-synced velocity" guard (CarEntity/ShipEntity/HelicopterEntity/StaticEmplacementEntity/VtolEntity), this one was a bare return - no move() call at all. That's exactly the FIRST, broken attempt at this guard documented elsewhere (docs/IMPLEMENTATION_NOTES.md "滑走路上エンティティの振動問題"): leaving the client relying purely on vanilla's own passive position interpolation, with none of the velocity-driven smoothing that move() itself provides - producing visible teleport-like stutter for an unpiloted submarine specifically (surfaced and drifting, being carried on a runway, settled after its own pilot disembarked mid-motion, etc.) Corrected to match every other vehicle type's own already-working version.
 			// Also fixes a second, related bug this same investigation surfaced: this.roll (this hull's own visible bank angle - a plain, non-DataTracker field VehicleEntityRenderer.java's own state.roll actually renders, confirmed by direct reference there, unlike CarEntity's own since-corrected false lead) was ALSO frozen by this early return, at whatever angle it happened to hold the instant this guard first engaged - a submarine that was actively banking (surfaced, turning) the moment its own pilot disembarked would otherwise stay visually tilted forever afterward, never leveling out, even though the server's own roll correctly decays back to 0 the whole time (both this hull's own surfaced-with-no-input and diving branches below target exactly 0 roll once genuinely unpiloted). Replicated that same "decay toward level" formula here.
 			this.prevRoll = this.roll;
-			this.roll += (0f - this.roll) * ROLL_SMOOTHING;
+			this.roll += (0f - this.roll) * this.tudursvehiclemod$getRollSettings().responseOr(ROLL_SMOOTHING);
 			this.move(MoverType.SELF, this.getDeltaMovement());
 			// Called UNCONDITIONALLY here, before the water-detection check below - this submarine's own wake history is now still pruned/smoothed/ratcheted every tick even while unpiloted and water-surface detection genuinely fails, rather than freezing forever the moment that first happens.
 			this.tudursvehiclemod$pruneWakeTrailOnly(this.tudursvehiclemod$getSignedForwardSpeed(this.getDeltaMovement()));
@@ -1021,8 +1022,9 @@ public class SubmarineEntity extends AbstractVehicleEntity implements FreeCamera
 
 		if (surfaced) {
 			velocity = approachThrottledVelocity(def, throttle, false);
-			float rollTarget = -this.getSyncedSidewaysInput() * MAX_SURFACE_ROLL_DEGREES;
-			this.roll += (rollTarget - this.roll) * ROLL_SMOOTHING;
+			// Its own roll settings (asset.RollSettings): how far it leans in a turn on the surface, how quickly.
+			float rollTarget = -this.getSyncedSidewaysInput() * this.tudursvehiclemod$getRollSettings().maxOr(MAX_SURFACE_ROLL_DEGREES);
+			this.roll += (rollTarget - this.roll) * this.tudursvehiclemod$getRollSettings().responseOr(ROLL_SMOOTHING);
 			this.setXRot(0f);
 			this.noPitchInputTicks = 0;
 			this.smoothedPitchRate = 0f;
@@ -1078,7 +1080,7 @@ public class SubmarineEntity extends AbstractVehicleEntity implements FreeCamera
 			// after several rounds of tuning its own trigger threshold.
 			// No banking underwater at all now, same as always before
 			// this feature existed.
-			this.roll += (0f - this.roll) * ROLL_SMOOTHING;
+			this.roll += (0f - this.roll) * this.tudursvehiclemod$getRollSettings().responseOr(ROLL_SMOOTHING);
 
 			// (1) Pitch-based 3D forward/backward movement - like an aircraft. uses this hull's own dedicated dive-mode max speed (falls back to maxSpeed/3 if not configured) rather than sharing surfaced mode's own maxSpeed.
 			velocity = approachThrottledVelocity(def, throttle, true, tudursvehiclemod$getDiveMaxSpeed(def));

@@ -26,7 +26,15 @@ public final class ProjectileLaunchCompensation {
 	/** The tracer streak's limit applies this long (ticks); a round still near its vehicle after that (a bomb falling alongside) gets its full streak. */
 	private static final float TAIL_LIMIT_TICKS = 10f;
 
-	/** How far to draw the round from where it is now (world axes) - add it to the render state's position (both projectile renderers' extractRenderState()). */
+	/** Moves the round's render state (both projectile renderers' extractRenderState(), after their own) to where it's drawn - see offset(). */
+	public static void apply(VehicleProjectileEntity round, net.minecraft.client.renderer.entity.state.EntityRenderState state, float partialTick) {
+		Vec3 offset = offset(round, partialTick);
+		state.x += offset.x;
+		state.y += offset.y;
+		state.z += offset.z;
+	}
+
+	/** How far to draw the round from where it is now (world axes) - added to its render position (apply()), and to the TV missile camera's. */
 	public static Vec3 offset(VehicleProjectileEntity round, float partialTick) {
 		float age = age(round, partialTick);
 		Vec3 compensation = round.tudursvehiclemod$launchCompensation;

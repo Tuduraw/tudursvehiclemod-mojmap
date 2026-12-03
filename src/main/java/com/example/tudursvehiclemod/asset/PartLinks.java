@@ -31,10 +31,6 @@ public final class PartLinks {
 	/** One vehicle's links: each child group's and each child weapon's (lowercased) toggle part. */
 	public record Links(Map<String, String> parentOfPart, Map<String, String> parentOfWeapon) {
 		public static final Links NONE = new Links(Map.of(), Map.of());
-
-		public boolean isEmpty() {
-			return this.parentOfPart.isEmpty() && this.parentOfWeapon.isEmpty();
-		}
 	}
 
 	private static volatile Map<Identifier, Links> links = Map.of();

@@ -49,11 +49,8 @@ public class VehicleProjectileRenderer extends EntityRenderer<VehicleModelProjec
 	/** Keeps its Yarn name on purpose: addon mods built against the release (Yarn) jar call this typed method directly, e.g. super.updateRenderState(...) from their own renderer. In the release jar only the bridge method gets the intermediary name; this typed body stays "updateRenderState". The Mojang-named override above just forwards here. */
 	public void updateRenderState(VehicleModelProjectileEntity entity, VehicleProjectileRenderState state, float tickProgress) {
 		super.extractRenderState(entity, state, tickProgress);
-		// Just after firing, from the muzzle where this client shows the vehicle (ProjectileLaunchCompensation).
-		net.minecraft.world.phys.Vec3 launch = ProjectileLaunchCompensation.offset(entity, tickProgress);
-		state.x += launch.x;
-		state.y += launch.y;
-		state.z += launch.z;
+		// Just after firing, from the muzzle where this client shows the vehicle.
+		ProjectileLaunchCompensation.apply(entity, state, tickProgress);
 		state.model = entity.getBulletModel();
 		state.texture = entity.getBulletTexture();
 		state.scale = entity.getBulletScale();

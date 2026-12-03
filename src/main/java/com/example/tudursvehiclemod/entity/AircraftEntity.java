@@ -161,12 +161,20 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 	/** See COORDINATED_TURN_MAX_BANK_DEGREES's own doc for the full reasoning. Computes ONE tick's worth of a proper banked/coordinated turn toward desiredYaw: banks (rolls) proportionally to the remaining yaw error (clamped to COORDINATED_TURN_MAX_BANK_DEGREES, ramped at ROLL_RATE_DEGREES_PER_TICK same as a player's own roll input rate), then derives this tick's own ACTUAL yaw rate by blending between yawRate (this aircraft's own flat, unbanked rate) and pitchRate (its own much faster pitch rate) according to how banked it currently is - fully banked achieves the full pitch-driven rate, level achieves only the plain yaw rate, matching the real mechanism (a banked pitch-up input IS the fast turn) rather than an artificial standalone multiplier. Returns {newYaw, newRoll} - callers apply everything else (speed, pitch-from-vertical-velocity, final orientation) exactly as before, just sourcing yaw/roll from here instead of a plain stepTowardAngle() call and a separately-computed, purely cosmetic roll. */
 	protected float[] tudursvehiclemod$computeCoordinatedTurn(float currentYaw, float currentRoll, float desiredYaw, float yawRate, float pitchRate) {
 		float yawError = Mth.wrapDegrees(desiredYaw - currentYaw);
-		float targetBank = Mth.clamp(yawError * COORDINATED_TURN_BANK_GAIN, -COORDINATED_TURN_MAX_BANK_DEGREES, COORDINATED_TURN_MAX_BANK_DEGREES);
-		float newRoll = currentRoll + Mth.clamp(targetBank - currentRoll, -ROLL_RATE_DEGREES_PER_TICK, ROLL_RATE_DEGREES_PER_TICK);
+		// The vehicle's own roll settings (asset.RollSettings): banking in at its roll_rate, no further than its max_roll - a lower bank turns more slowly (bankFraction below is still against the full 75).
+		float rollRate = this.tudursvehiclemod$getRollRate();
+		float maxBank = Math.min(COORDINATED_TURN_MAX_BANK_DEGREES, this.tudursvehiclemod$getMaxBank());
+		float targetBank = Mth.clamp(yawError * COORDINATED_TURN_BANK_GAIN, -maxBank, maxBank);
+		float newRoll = currentRoll + Mth.clamp(targetBank - currentRoll, -rollRate, rollRate);
 		float bankFraction = Math.abs(newRoll) / COORDINATED_TURN_MAX_BANK_DEGREES;
 		float effectiveYawRate = yawRate + (pitchRate - yawRate) * bankFraction;
 		float newYaw = stepTowardAngle(currentYaw, desiredYaw, effectiveYawRate);
 		return new float[]{newYaw, newRoll};
+	}
+
+	/** How fast the left/right keys roll it (degrees a tick): its "roll_rate" (asset.RollSettings), else ROLL_RATE_DEGREES_PER_TICK. Also the pace an autopilot's turn banks in at. */
+	protected float tudursvehiclemod$getRollRate() {
+		return this.tudursvehiclemod$getRollSettings().rateOr(ROLL_RATE_DEGREES_PER_TICK);
 	}
 
 	/** A standalone variant of tudursvehiclemod$computeCoordinatedTurn() for a caller that already computes its own roll independently (e.g. tudursvehiclemod$updateDroneWaypointAutopilot()'s own intentional, map-maker-configurable DroneWaypoint.rollAngle() feature) - takes whatever the current roll already IS (from wherever it actually came from) and returns only the resulting bank-boosted yaw rate, without computing or returning a roll value of its own at all. */
@@ -441,15 +449,19 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 		this.pendingPitchInput = 0f;
 
 		// Sign flipped per request.
-		float targetRollDelta = this.getSyncedSidewaysInput() * ROLL_RATE_DEGREES_PER_TICK * destroyedManeuverabilityMultiplier;
+		float targetRollDelta = this.getSyncedSidewaysInput() * this.tudursvehiclemod$getRollRate() * destroyedManeuverabilityMultiplier;
 
 		// Ease the ACTUALLY-APPLIED delta towards the target rate each tick, rather than jumping straight to it.
 		this.smoothedYawDelta += (targetYawDelta - this.smoothedYawDelta) * ROTATION_SMOOTHING;
 		this.smoothedPitchDelta += (targetPitchDelta - this.smoothedPitchDelta) * ROTATION_SMOOTHING;
-		this.smoothedRollDelta += (targetRollDelta - this.smoothedRollDelta) * ROTATION_SMOOTHING;
+		this.smoothedRollDelta += (targetRollDelta - this.smoothedRollDelta) * this.tudursvehiclemod$getRollSettings().responseOr(ROTATION_SMOOTHING);
 		float dYaw = this.smoothedYawDelta;
 		float dPitch = this.smoothedPitchDelta;
-		float dRoll = this.smoothedRollDelta;
+		float dRoll = tudursvehiclemod$limitBankStep(this.orientation, this.smoothedRollDelta, this.tudursvehiclemod$getMaxBank());
+		if (dRoll != this.smoothedRollDelta) {
+			// Held at the limit: nothing builds up to roll on past it once the key is let go.
+			this.smoothedRollDelta = dRoll;
+		}
 
 		// Apply the pilot's own input (if any) as a rotation in the aircraft's CURRENT local frame.
 		Quaternionf inputDelta = new Quaternionf()
@@ -470,7 +482,8 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 				float currentYaw = getYRot();
 				float currentRoll = getRoll();
 				if (!this.rollSnapTargetLocked) {
-					this.rollSnapTarget = Math.round(currentRoll / 90f) * 90f;
+					// The nearest 90, within its bank limit (max_roll).
+					this.rollSnapTarget = tudursvehiclemod$levelRollTarget(currentRoll, this.tudursvehiclemod$getMaxBank());
 					this.rollSnapTargetLocked = true;
 				}
 				Quaternionf levelTarget = new Quaternionf()
@@ -2290,7 +2303,7 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 		float roll = Mth.lerp(progress, this.droneRollTransitionStart, targetRoll);
 		// Never more per tick than the transition's own pace (or ROLL_RATE_DEGREES_PER_TICK at this maneuverability, if faster) from the roll it had: the transition itself never needs more, so this only ever stops a jump - should the tracked roll and the transition's start ever disagree again.
 		float previous = this.tudursvehiclemod$droneRollForRendering();
-		float maxStep = Math.max(ROLL_RATE_DEGREES_PER_TICK * Math.max(maneuverabilityMultiplier, 0.01f),
+		float maxStep = Math.max(this.tudursvehiclemod$getRollRate() * Math.max(maneuverabilityMultiplier, 0.01f),
 				Math.abs(targetRoll - this.droneRollTransitionStart) / transitionDurationTicks);
 		roll = previous + Mth.clamp(roll - previous, -maxStep, maxStep);
 		this.droneTrackedRoll = roll;
@@ -3048,7 +3061,7 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 		if (holdHeadingAndClimb) {
 			// Yaw is held EXACTLY (no turn is intended here at all), and roll levels out at DOUBLE the normal coordinated-turn rate, so this wingman goes wings-level quickly and climbs cleanly, rather than gradually un-banking over many ticks while also trying to pitch up.
 			newYaw = currentTrackedYaw;
-			newRoll = this.droneOrbitTrackedRoll + Mth.clamp(0f - this.droneOrbitTrackedRoll, -ROLL_RATE_DEGREES_PER_TICK * 2f, ROLL_RATE_DEGREES_PER_TICK * 2f);
+			newRoll = this.droneOrbitTrackedRoll + Mth.clamp(0f - this.droneOrbitTrackedRoll, -this.tudursvehiclemod$getRollRate() * 2f, this.tudursvehiclemod$getRollRate() * 2f);
 			this.droneTrackedYaw = newYaw;
 			this.droneOrbitTrackedRoll = newRoll;
 
@@ -3072,7 +3085,7 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 				newRoll = coordinatedTurn[1];
 			} else {
 				newYaw = currentTrackedYaw;
-				newRoll = this.droneOrbitTrackedRoll + Mth.clamp(0f - this.droneOrbitTrackedRoll, -ROLL_RATE_DEGREES_PER_TICK * 2f, ROLL_RATE_DEGREES_PER_TICK * 2f);
+				newRoll = this.droneOrbitTrackedRoll + Mth.clamp(0f - this.droneOrbitTrackedRoll, -this.tudursvehiclemod$getRollRate() * 2f, this.tudursvehiclemod$getRollRate() * 2f);
 			}
 			this.droneTrackedYaw = newYaw;
 			this.droneOrbitTrackedRoll = newRoll;

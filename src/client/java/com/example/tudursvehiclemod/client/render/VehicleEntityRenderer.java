@@ -61,6 +61,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 
 		VehicleDefinition def = entity.getDefinition();
 		state.model = def.model();
+		state.definitionId = entity.getVehicleDefinitionId();
 		state.texture = def.texture();
 		state.scale = def.scale();
 		state.yaw = entity.getViewYRot(tickProgress);
@@ -176,27 +177,25 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 			state.trackRollerPartRotation = java.util.Map.of();
 		}
 
-		// Elevators (asset.ElevatorParts - kept beside the definition rather than in it).
-		state.elevatorParts = com.example.tudursvehiclemod.asset.ElevatorParts.of(entity.getVehicleDefinitionId());
-		if (!state.elevatorParts.isEmpty()) {
-			java.util.Map<String, org.joml.Quaternionf> elevatorRotation = new java.util.HashMap<>();
-			for (var elevator : state.elevatorParts) {
-				elevatorRotation.put(elevator.part(), entity.tudursvehiclemod$getElevatorRotation(elevator, tickProgress));
-			}
-			state.elevatorPartRotation = elevatorRotation;
+		// Elevators and rudders (asset.ElevatorParts - kept beside the definition rather than in it), each tilted by the pitching or yawing.
+		var elevators = com.example.tudursvehiclemod.asset.ElevatorParts.of(entity.getVehicleDefinitionId());
+		var rudders = com.example.tudursvehiclemod.asset.ElevatorParts.rudders(entity.getVehicleDefinitionId());
+		if (elevators.isEmpty() && rudders.isEmpty()) {
+			state.controlSurfaces = java.util.List.of();
+			state.controlSurfaceRotations = java.util.List.of();
 		} else {
-			state.elevatorPartRotation = java.util.Map.of();
-		}
-		// Rudders, likewise.
-		state.rudderParts = com.example.tudursvehiclemod.asset.ElevatorParts.rudders(entity.getVehicleDefinitionId());
-		if (!state.rudderParts.isEmpty()) {
-			java.util.Map<String, org.joml.Quaternionf> rudderRotation = new java.util.HashMap<>();
-			for (var rudder : state.rudderParts) {
-				rudderRotation.put(rudder.part(), entity.tudursvehiclemod$getRudderRotation(rudder, tickProgress));
+			java.util.List<com.example.tudursvehiclemod.asset.ElevatorPart> surfaces = new java.util.ArrayList<>(elevators.size() + rudders.size());
+			java.util.List<org.joml.Quaternionf> rotations = new java.util.ArrayList<>(elevators.size() + rudders.size());
+			for (var elevator : elevators) {
+				surfaces.add(elevator);
+				rotations.add(entity.tudursvehiclemod$getElevatorRotation(elevator, tickProgress));
 			}
-			state.rudderPartRotation = rudderRotation;
-		} else {
-			state.rudderPartRotation = java.util.Map.of();
+			for (var rudder : rudders) {
+				surfaces.add(rudder);
+				rotations.add(entity.tudursvehiclemod$getRudderRotation(rudder, tickProgress));
+			}
+			state.controlSurfaces = surfaces;
+			state.controlSurfaceRotations = rotations;
 		}
 		// Groups moving with a toggle part (asset.PartLinks "child_parts" - a folding/swing wing's ailerons, pylons, ordnance...): each one's toggle-part movement this frame, and those that are plain body geometry (drawn on their own below).
 		var links = com.example.tudursvehiclemod.asset.PartLinks.of(entity.getVehicleDefinitionId());
@@ -585,24 +584,17 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 			}
 
 			// Elevators and rudders (asset.ElevatorPart) - tilted about their own pivot with the pitching / yawing.
-			java.util.List<com.example.tudursvehiclemod.asset.ElevatorPart> surfaces = state.rudderParts.isEmpty() ? state.elevatorParts
-					: new java.util.ArrayList<>(state.elevatorParts);
-			if (!state.rudderParts.isEmpty()) {
-				surfaces.addAll(state.rudderParts);
-			}
-			for (int surfaceIndex = 0; surfaceIndex < surfaces.size(); surfaceIndex++) {
-				var elevator = surfaces.get(surfaceIndex);
-				ObjModel.Triangles partTriangles = model.getGroup(elevator.part());
+			for (int i = 0; i < state.controlSurfaces.size(); i++) {
+				var surface = state.controlSurfaces.get(i);
+				ObjModel.Triangles partTriangles = model.getGroup(surface.part());
 				if (partTriangles.isEmpty()) {
 					continue;
 				}
 				matrices.pushPose();
-				tudursvehiclemod$applyLinkedParent(state, elevator.part(), matrices);
-				java.util.Map<String, org.joml.Quaternionf> rotations = surfaceIndex < state.elevatorParts.size() ? state.elevatorPartRotation : state.rudderPartRotation;
-				org.joml.Quaternionf rotation = rotations.getOrDefault(elevator.part(), new org.joml.Quaternionf());
-				matrices.translate(elevator.pivotX(), elevator.pivotY(), elevator.pivotZ());
-				matrices.mulPose(rotation);
-				matrices.translate(-elevator.pivotX(), -elevator.pivotY(), -elevator.pivotZ());
+				tudursvehiclemod$applyLinkedParent(state, surface.part(), matrices);
+				matrices.translate(surface.pivotX(), surface.pivotY(), surface.pivotZ());
+				matrices.mulPose(state.controlSurfaceRotations.get(i));
+				matrices.translate(-surface.pivotX(), -surface.pivotY(), -surface.pivotZ());
 				renderTriangles(queue, matrices, layer, partTriangles, light, tintColor);
 				matrices.popPose();
 			}
@@ -711,11 +703,29 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 		return new org.joml.Quaternionf().fromAxisAngleDeg(x, y, z, angleDeg);
 	}
 
-	/** See the call site's own comment - built once per model, reused every frame afterwards. Keyed by model Identifier, since every vehicle sharing a model necessarily shares the same part lists too. Plain HashMap is safe: only ever touched from the render thread. */
+	/** See the call site's own comment - built once per vehicle definition, reused every frame afterwards. Keyed by the definition (vehicles sharing a model can still have different parts), and started again whenever the definitions are reloaded (tudursvehiclemod$partCaches()). Plain HashMap is safe: only ever touched from the render thread. */
 	private static final java.util.Map<net.minecraft.resources.Identifier, java.util.Set<String>> ANIMATED_GROUPS_CACHE = new java.util.HashMap<>();
+	/** The definitions' generation (VehicleRegistry.generation()) the part caches were built for. */
+	private static int partCachesGeneration = -1;
+
+	/** cache, emptied first (both part caches) if the definitions have been reloaded since it was last used. */
+	private static java.util.Map<net.minecraft.resources.Identifier, java.util.Set<String>> tudursvehiclemod$partCaches(java.util.Map<net.minecraft.resources.Identifier, java.util.Set<String>> cache) {
+		int generation = com.example.tudursvehiclemod.asset.VehicleRegistry.generation();
+		if (generation != partCachesGeneration) {
+			ANIMATED_GROUPS_CACHE.clear();
+			OWN_PART_NAMES_CACHE.clear();
+			partCachesGeneration = generation;
+		}
+		return cache;
+	}
+
+	/** What the part caches are kept by: the definition, or its model if the state has none. */
+	private static net.minecraft.resources.Identifier tudursvehiclemod$partCacheKey(VehicleRenderState state) {
+		return state.definitionId != null ? state.definitionId : state.model;
+	}
 
 	private static java.util.Set<String> tudursvehiclemod$getAnimatedGroupNames(VehicleRenderState state) {
-		return ANIMATED_GROUPS_CACHE.computeIfAbsent(state.model, unused -> {
+		return tudursvehiclemod$partCaches(ANIMATED_GROUPS_CACHE).computeIfAbsent(tudursvehiclemod$partCacheKey(state), unused -> {
 			java.util.Set<String> names = new java.util.HashSet<>();
 			for (var part : state.spinningParts) {
 				names.add(part.part());
@@ -744,10 +754,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 			for (var part : state.vtolRotorParts) {
 				names.add(part.part());
 			}
-			for (var part : state.elevatorParts) {
-				names.add(part.part());
-			}
-			for (var part : state.rudderParts) {
+			for (var part : state.controlSurfaces) {
 				names.add(part.part());
 			}
 			// Groups moving with a toggle part (asset.PartLinks) - left out of the static body, drawn on their own.
@@ -760,7 +767,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 
 	/** The groups a part list of the definition draws itself (unlike tudursvehiclemod$getAnimatedGroupNames(), without the linked plain body groups) - a linked group among them gets its toggle part's movement inside its own loop; the rest are drawn as linked body geometry. Only asked when the vehicle has links. */
 	private static java.util.Set<String> tudursvehiclemod$getOwnPartNames(VehicleRenderState state) {
-		return OWN_PART_NAMES_CACHE.computeIfAbsent(state.model, unused -> {
+		return tudursvehiclemod$partCaches(OWN_PART_NAMES_CACHE).computeIfAbsent(tudursvehiclemod$partCacheKey(state), unused -> {
 			java.util.Set<String> names = new java.util.HashSet<>();
 			state.spinningParts.forEach(part -> names.add(part.part()));
 			state.toggleParts.forEach(part -> names.add(part.part()));
@@ -771,8 +778,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 			state.crawlerTracks.forEach(part -> names.add(part.part()));
 			state.trackRollerParts.forEach(part -> names.add(part.part()));
 			state.vtolRotorParts.forEach(part -> names.add(part.part()));
-			state.elevatorParts.forEach(part -> names.add(part.part()));
-			state.rudderParts.forEach(part -> names.add(part.part()));
+			state.controlSurfaces.forEach(part -> names.add(part.part()));
 			return names;
 		});
 	}

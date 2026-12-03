@@ -256,7 +256,9 @@ public class HelicopterEntity extends AbstractVehicleEntity implements FreeCamer
 				// Lean into the direction of travel instead of following the pilot's look pitch: nose down moving forward, nose up in reverse.
 				float targetPitch = forwardInput * MAX_THROTTLE_TILT_DEGREES;
 				this.setXRot(stepTowardAngle(this.getXRot(), targetPitch, this.tudursvehiclemod$getEffectiveTurnSpeed()));
-				updateRoll(player, MAX_ROLL_DEGREES, 0.2f);
+				// Its own roll settings (asset.RollSettings): how far it leans, how quickly.
+				var rollSettings = this.tudursvehiclemod$getRollSettings();
+				updateRoll(player, rollSettings.maxOr(MAX_ROLL_DEGREES), rollSettings.responseOr(0.2f));
 			}
 
 			// Forward/strafe combined into one target vector, relative to current facing.
@@ -384,15 +386,25 @@ public class HelicopterEntity extends AbstractVehicleEntity implements FreeCamer
 		this.manualSmoothedPitchDelta += (targetPitchDelta - this.manualSmoothedPitchDelta) * MANUAL_MODE_ROTATION_SMOOTHING;
 
 		// Eases the ACTUALLY-APPLIED roll rate towards the target rate each tick, same general approach as the yaw/pitch easing just above.
-		float targetRollRate = this.getSyncedSidewaysInput() * MANUAL_MODE_ROLL_RATE_DEGREES_PER_TICK;
-		this.manualSmoothedRollRate += (targetRollRate - this.manualSmoothedRollRate) * MANUAL_MODE_ROLL_INERTIA_SMOOTHING;
+		// Its own roll settings (asset.RollSettings): roll_rate, roll_response, and max_roll as a bank limit (none unset).
+		var rollSettings = this.tudursvehiclemod$getRollSettings();
+		float maxBank = this.tudursvehiclemod$getMaxBank();
+		float targetRollRate = this.getSyncedSidewaysInput() * rollSettings.rateOr(MANUAL_MODE_ROLL_RATE_DEGREES_PER_TICK);
+		this.manualSmoothedRollRate += (targetRollRate - this.manualSmoothedRollRate) * rollSettings.responseOr(MANUAL_MODE_ROLL_INERTIA_SMOOTHING);
 		float dRoll = this.manualSmoothedRollRate;
 		if (this.getSyncedSidewaysInput() == 0 && Math.abs(this.manualSmoothedRollRate) <= 0.01f) {
 			// Auto-levels toward the nearest 90-degree increment while no roll input at all and the eased rate has already settled near zero - same general behavior updateContinuousRoll() itself provides, applied here as an EXTRA delta this same tick rather than a separate branch, so it still composes cleanly through the same quaternion multiplication below.
 			float currentRoll = extractYawPitchRoll(this.manualOrientation)[2];
-			float nearest90 = Math.round(currentRoll / 90f) * 90f;
+			// The nearest 90, within its bank limit (max_roll).
+			float nearest90 = tudursvehiclemod$levelRollTarget(currentRoll, maxBank);
 			dRoll -= Mth.wrapDegrees(nearest90 - currentRoll) * 0.1f;
 		}
+		// Not past its bank limit: held at the limit, nothing builds up to roll on past it once the key is let go.
+		float limited = tudursvehiclemod$limitBankStep(this.manualOrientation, dRoll, maxBank);
+		if (limited != dRoll && dRoll == this.manualSmoothedRollRate) {
+			this.manualSmoothedRollRate = limited;
+		}
+		dRoll = limited;
 
 		// Applies this tick's own rotation as a LOCAL-FRAME rotation (same technique AircraftEntity's own updateOrientation() uses) - composing via quaternion multiplication instead of adding to Euler angles directly is what actually avoids gimbal lock here, regardless of how far pitch/yaw/roll have already accumulated.
 		Quaternionf inputDelta = new Quaternionf()

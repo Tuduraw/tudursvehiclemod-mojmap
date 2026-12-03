@@ -1010,6 +1010,45 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		this.roll += (target - this.roll) * smoothing;
 	}
 
+	/** This vehicle's roll settings - "roll_rate", "max_roll", "roll_response" (asset.RollSettings), each unset unless its file sets it; a vehicle type falls back to its own value for each. */
+	public com.example.tudursvehiclemod.asset.RollSettings.Values tudursvehiclemod$getRollSettings() {
+		return com.example.tudursvehiclemod.asset.RollSettings.of(this.getVehicleDefinitionId());
+	}
+
+	/** The bank limit of a vehicle that can roll right round (an aircraft, a helicopter in manual mode): its "max_roll", or infinity (none). */
+	protected float tudursvehiclemod$getMaxBank() {
+		return this.tudursvehiclemod$getRollSettings().maxOr(Float.POSITIVE_INFINITY);
+	}
+
+	/** dRoll - one tick's roll (degrees, applied as rotateZ(-dRoll) in the orientation's own frame) - cut short where it would carry the bank past maxBank, stopping at it. Back towards level always goes through, and a bank already past the limit (rolled there by something else) isn't pushed back, only not rolled further. For AircraftEntity and HelicopterEntity's manual mode. */
+	protected static float tudursvehiclemod$limitBankStep(Quaternionf orientation, float dRoll, float maxBank) {
+		if (dRoll == 0f || Float.isInfinite(maxBank)) {
+			return dRoll;
+		}
+		float before = tudursvehiclemod$rollOf(orientation);
+		float rolled = tudursvehiclemod$rollOf(new Quaternionf(orientation).rotateZ((float) Math.toRadians(-dRoll)));
+		float change = Mth.wrapDegrees(rolled - before);
+		if (Math.abs(rolled) <= maxBank || Math.abs(rolled) <= Math.abs(before) || Math.abs(change) < 1.0e-4f) {
+			return dRoll;
+		}
+		// The part of dRoll that brings it just to the limit (none if it's already there or past it).
+		return dRoll * Mth.clamp((Math.signum(rolled) * maxBank - before) / change, 0f, 1f);
+	}
+
+	/** Where levelling out after a roll settles: the multiple of 90 nearest roll, but not past maxBank - level, for a limit under 90. */
+	protected static float tudursvehiclemod$levelRollTarget(float roll, float maxBank) {
+		float target = Math.round(roll / 90f) * 90f;
+		while (Math.abs(target) > maxBank) {
+			target -= Math.signum(target) * 90f;
+		}
+		return target;
+	}
+
+	/** The roll (degrees) of an orientation built as Ry(-yaw) * Rx(pitch) * Rz(roll). */
+	private static float tudursvehiclemod$rollOf(Quaternionf q) {
+		return (float) Math.toDegrees(Math.atan2(2f * (q.x * q.y + q.z * q.w), 1f - 2f * (q.x * q.x + q.z * q.z)));
+	}
+
 	/** Full 360-degree roll for aircraft: holding A/D keeps rotating at a constant rate (a proper barrel roll) instead of springing to a capped bank angle; releasing.. */
 	protected void updateContinuousRoll(Player pilot, float degreesPerTick, float autoLevelSmoothing) {
 		this.prevRoll = this.roll;

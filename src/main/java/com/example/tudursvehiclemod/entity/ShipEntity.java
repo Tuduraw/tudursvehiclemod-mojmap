@@ -74,7 +74,7 @@ public class ShipEntity extends AbstractVehicleEntity {
 			this.move(MoverType.SELF, this.getDeltaMovement());
 			// This.roll is a plain, non-networked field, and this branch otherwise never touches it at all (unlike the piloted/unpiloted-but-server branches below, which both ease it toward 0/rollTarget every tick) - so it freezes at whatever value it held the instant this early return first engages, exactly matching the same category of bug this project has already fixed once for CarEntity's own cruiseSpeed under an identical client-side skip. Eases toward level here too, matching the SAME rollTarget=0 formula (sideways input is always synced-zero for a genuinely unpiloted vehicle) the server-side unpiloted branch below already uses.
 			this.prevRoll = this.roll;
-			this.roll += (0f - this.roll) * ROLL_SMOOTHING;
+			this.roll += (0f - this.roll) * this.tudursvehiclemod$getRollSettings().responseOr(ROLL_SMOOTHING);
 			// Called UNCONDITIONALLY here, before the water-detection check below - this ship's own wake history is now still pruned/smoothed/ratcheted every tick even while unpiloted and water-surface detection genuinely fails (stranded on land, drifted out of a narrow detection window, etc.), rather than freezing forever the moment that first happens.
 			this.tudursvehiclemod$pruneWakeTrailOnly(this.tudursvehiclemod$getSignedForwardSpeed(this.getDeltaMovement()));
 			// This early return used to skip the wake call further down in this same method entirely (it's unreachable from here) - a genuinely unpiloted but still-moving (e.g. coasting/drifting on synced velocity) ship generated no wake at all. Added here too, using the same tudursvehiclemod$getSignedForwardSpeed(velocity) pattern the normal path below uses (safe to call already - move() just ran above).
@@ -132,8 +132,9 @@ public class ShipEntity extends AbstractVehicleEntity {
 
 			// Outward lean (opposite sign from SubmarineEntity's own inward lean - see this class's own doc): same sign as sideways input (turning left banks the top to the right, away from the turn).
 			this.prevRoll = this.roll;
-			float rollTarget = this.getSyncedSidewaysInput() * MAX_ROLL_DEGREES;
-			this.roll += (rollTarget - this.roll) * ROLL_SMOOTHING;
+			// Its own roll settings (asset.RollSettings): how far it leans in a turn, how quickly.
+			float rollTarget = this.getSyncedSidewaysInput() * this.tudursvehiclemod$getRollSettings().maxOr(MAX_ROLL_DEGREES);
+			this.roll += (rollTarget - this.roll) * this.tudursvehiclemod$getRollSettings().responseOr(ROLL_SMOOTHING);
 		} else {
 			// Velocity already eased towards 0 here,
 			// but the STORED throttle value itself (getThrottle(), what
@@ -151,8 +152,9 @@ public class ShipEntity extends AbstractVehicleEntity {
 			velocity = approachThrottledVelocity(def, decayedThrottle, false);
 			this.prevRoll = this.roll;
 			// Reuses the exact same rollTarget formula the piloted branch above already uses - getSyncedSidewaysInput() is correctly reset to 0 on dismount (see AbstractVehicleEntity's own removePassenger() doc), so this naturally eases toward level with no separate unmanned-only roll formula needed.
-			float rollTarget = this.getSyncedSidewaysInput() * MAX_ROLL_DEGREES;
-			this.roll += (rollTarget - this.roll) * ROLL_SMOOTHING;
+			// Its own roll settings (asset.RollSettings): how far it leans in a turn, how quickly.
+			float rollTarget = this.getSyncedSidewaysInput() * this.tudursvehiclemod$getRollSettings().maxOr(MAX_ROLL_DEGREES);
+			this.roll += (rollTarget - this.roll) * this.tudursvehiclemod$getRollSettings().responseOr(ROLL_SMOOTHING);
 		}
 		this.setXRot(0f);
 

@@ -62,14 +62,6 @@ public final class ProjectileGlowRenderer {
 
 	/** Fills glow from the round (renderer's extractRenderState()), drawn at (x, y, z) - its render position, the launch correction included (ProjectileLaunchCompensation) - with the streak no longer than it has come from its muzzle. */
 	public static void extract(VehicleProjectileEntity round, Glow glow, double x, double y, double z, float partialTick) {
-		extract(round, glow, x, y, z);
-		if (glow.tracerColor != 0) {
-			glow.maxTail = ProjectileLaunchCompensation.maxTail(round, partialTick, x, y, z);
-		}
-	}
-
-	/** Fills glow from the round (renderer's extractRenderState()), with no limit on the streak. */
-	public static void extract(VehicleProjectileEntity round, Glow glow, double x, double y, double z) {
 		glow.tracerColor = round.tudursvehiclemod$getTracerColor();
 		Vec3 velocity = round.getDeltaMovement();
 		glow.velocityX = velocity.x;
@@ -80,7 +72,7 @@ public final class ProjectileGlowRenderer {
 		glow.x = x;
 		glow.y = y;
 		glow.z = z;
-		glow.maxTail = -1f;
+		glow.maxTail = glow.tracerColor != 0 ? ProjectileLaunchCompensation.maxTail(round, partialTick, x, y, z) : -1f;
 	}
 
 	/** Whether a round has a glow worth drawing even when it's outside the normal entity view distance: a burning flare is seen from far off. */

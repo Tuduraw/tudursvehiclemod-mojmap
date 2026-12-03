@@ -880,17 +880,15 @@ public class VehicleProjectileEntity extends ThrowableItemProjectile {
 		this.illuminationStartTicks = effects.illuminationTicks();
 		this.illuminationDurationTicks = effects.illuminationDurationTicks();
 		this.illuminationFallSpeed = effects.illuminationFallSpeed();
-		int tracerColor = effects.tracerColor();
-		// A colour whose packed value happens to be 0 (fully transparent black) would read as "no tracer" - nudged to a non-zero one that looks the same.
-		this.entityData.set(TRACER_COLOR, tracer ? (tracerColor == 0 ? 1 : tracerColor) : 0);
-		this.entityData.set(GLOW_LIGHT, (tracer ? effects.tracerBrightness() & 0xF : 0)
-				| (effects.illuminationBrightness() & 0xF) << 4
+		this.entityData.set(GLOW_LIGHT, (effects.illuminationBrightness() & 0xF) << 4
 				| (Math.min(255, Math.round(effects.illuminationRadius())) & 0xFF) << 8);
 		this.entityData.set(ILLUMINATION_COLOR, effects.illuminationColor());
+		this.tudursvehiclemod$setTracer(tracer, effects.tracerColor(), effects.tracerBrightness());
 	}
 
 	/** Marks this round a tracer or not (asset.WeaponEffects.isTracerShot()) - the firing vehicle counts its rounds. */
 	public void tudursvehiclemod$setTracer(boolean tracer, int tracerColor, int tracerBrightness) {
+		// A colour whose packed value happens to be 0 (fully transparent black) would read as "no tracer" - nudged to a non-zero one that looks the same.
 		this.entityData.set(TRACER_COLOR, tracer ? (tracerColor == 0 ? 1 : tracerColor) : 0);
 		int packed = this.entityData.get(GLOW_LIGHT) & ~0xF;
 		this.entityData.set(GLOW_LIGHT, packed | (tracer ? tracerBrightness & 0xF : 0));
