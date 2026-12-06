@@ -3701,7 +3701,7 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 	 *
 	 * <p>Found by the two shapes (VehicleContacts - this aircraft's model as solid cells against the other vehicle's, or against a living entity's box). This used to look for candidates by this aircraft's entity bounding box - a fixed small box at its centre - so another vehicle was found only when that box happened to overlap its own small box: an aircraft flying into a ship's side or a carrier's island hit nothing. Until this aircraft's shape grid has been built (a moment after its type first appears) the old corner test below stands in.
 	 *
-	 * <p>Against a vehicle, the speed that counts is the two vehicles' relative speed, and a contact low on this aircraft's own shape (its lowest LANDING_CONTACT_HEIGHT_FRACTION - the wheels, the belly) is taken as it resting on or landing on the other (a carrier's deck), not as a collision. */
+	 * <p>Against a vehicle, the speed that counts is the two vehicles' relative speed, and a contact inside either vehicle's mesh collision exclusion areas (asset.MeshContactExclusions - by default a runway's deck, and this aircraft's own lowest LANDING_CONTACT_HEIGHT_FRACTION: the wheels, the belly) is taken as it resting on, rolling along or landing on the other (a carrier's deck), not as a collision. */
 	protected void tudursvehiclemod$checkEntityCrashDamage(double preMoveSpeed) {
 		if (!(this.level() instanceof ServerLevel serverWorld)) {
 			return;
@@ -3720,7 +3720,8 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 			}
 			double speed = preMoveSpeed;
 			if (other instanceof AbstractVehicleEntity) {
-				if (VehicleContacts.tudursvehiclemod$heightFraction(this, contact.point()) < LANDING_CONTACT_HEIGHT_FRACTION) {
+				// Only the overlap outside both vehicles' exclusion areas (VehicleContacts tells each sample point apart): a wheel on the deck at the same time as a nose in the island still hits the island.
+				if (!contact.isCollision()) {
 					continue;
 				}
 				speed = this.getDeltaMovement().subtract(other.getDeltaMovement()).length();
@@ -3734,8 +3735,13 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 		}
 	}
 
-	/** See tudursvehiclemod$checkEntityCrashDamage(). */
+	/** An aircraft's default share of its shape, from the bottom up, whose contacts with other vehicles aren't collisions (see tudursvehiclemod$checkEntityCrashDamage()) - its wheels and belly on a deck. Its vehicle file's "mesh_collision_exclusions" replaces it. */
 	protected static final double LANDING_CONTACT_HEIGHT_FRACTION = 0.2;
+
+	@Override
+	public float tudursvehiclemod$getDefaultMeshContactLowest() {
+		return (float) LANDING_CONTACT_HEIGHT_FRACTION;
+	}
 
 	/** The pre-shape-grid collision test, kept for the moment before this aircraft's grid exists (see tudursvehiclemod$checkEntityCrashDamage()). */
 	private void tudursvehiclemod$checkEntityCrashDamageByCorners(ServerLevel serverWorld, double preMoveSpeed) {

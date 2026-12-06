@@ -77,8 +77,8 @@ final class TakeoffTest {
 		}
 		if (ticks > 60 && ticks % 5 == 0 && aircraft != null) {
 			var runway = ship.getDefinition().runways().get(0);
-			TvmTest.LOG.info("[tvmtest] TAKEOFF t={} aboard={} kmh={} rel={} aboveDeck={} hp={} onGround={} destroyed={} shipZ={}", ticks - 60, player != null && player.getVehicle() == aircraft,
-					Math.round(aircraft.getVelocity().horizontalLength() * 72), Math.round((aircraft.getZ() - ship.getZ()) * 10) / 10.0,
+			TvmTest.LOG.info("[tvmtest] TAKEOFF t={} aboard={} kmh={} rel={} relX={} pitch={} aboveDeck={} hp={} onGround={} destroyed={} shipZ={}", ticks - 60, player != null && player.getVehicle() == aircraft,
+					Math.round(aircraft.getVelocity().horizontalLength() * 72), Math.round((aircraft.getZ() - ship.getZ()) * 10) / 10.0, Math.round((aircraft.getX() - ship.getX()) * 10) / 10.0, Math.round(aircraft.getPitch() * 10) / 10.0,
 					Math.round((aircraft.getY() - ship.getY() - runway.heightY()) * 100) / 100.0, aircraft.getHealth(), aircraft.isOnGround(), aircraft.tudursvehiclemod$isDestroyed(),
 					Math.round(ship.getZ() * 10) / 10.0);
 		}

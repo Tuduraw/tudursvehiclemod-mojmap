@@ -106,14 +106,23 @@ public final class HitDetectionMeshDebugRenderer {
 	/** Yellow (0xFFD000) for damage zones, apart from the body's cyan and the moving parts' magenta. */
 	private static final int DEBUG_DAMAGE_ZONE_COLOR = 0xFFFFD000;
 
+	/** Green (0x30FF60) for mesh collision exclusion boxes. */
+	private static final int DEBUG_CONTACT_EXCLUSION_COLOR = 0xFF30FF60;
+
 	/** A damage zone's 12 edges, from the model's coordinates (moved with its part, partTransform, if it is on one) to the world as the zone is tested (AbstractVehicleEntity.tudursvehiclemod$damageZoneAt()). */
 	private static void tudursvehiclemod$drawZone(com.example.tudursvehiclemod.asset.DamageZone zone, org.joml.Matrix4f partTransform, Quaternionf bodyRotation, float scale, double x, double y, double z) {
+		float halfX = 0.5f * Math.abs(zone.size().get(0));
+		float halfY = 0.5f * Math.abs(zone.size().get(1));
+		float halfZ = 0.5f * Math.abs(zone.size().get(2));
+		tudursvehiclemod$drawBox(zone.center().get(0) - halfX, zone.center().get(1) - halfY, zone.center().get(2) - halfZ,
+				zone.center().get(0) + halfX, zone.center().get(1) + halfY, zone.center().get(2) + halfZ, partTransform, bodyRotation, scale, x, y, z, DEBUG_DAMAGE_ZONE_COLOR);
+	}
+
+	/** A box's 12 edges, from the model's coordinates (moved by partTransform, if not null) to the world, turned with the body. */
+	private static void tudursvehiclemod$drawBox(float minX, float minY, float minZ, float maxX, float maxY, float maxZ, org.joml.Matrix4f partTransform, Quaternionf bodyRotation, float scale, double x, double y, double z, int color) {
 		Vec3[] corners = new Vec3[8];
 		for (int i = 0; i < 8; i++) {
-			Vector3f corner = new Vector3f(
-					zone.center().get(0) + ((i & 1) == 0 ? -0.5f : 0.5f) * Math.abs(zone.size().get(0)),
-					zone.center().get(1) + ((i & 2) == 0 ? -0.5f : 0.5f) * Math.abs(zone.size().get(1)),
-					zone.center().get(2) + ((i & 4) == 0 ? -0.5f : 0.5f) * Math.abs(zone.size().get(2)));
+			Vector3f corner = new Vector3f((i & 1) == 0 ? minX : maxX, (i & 2) == 0 ? minY : maxY, (i & 4) == 0 ? minZ : maxZ);
 			if (partTransform != null) {
 				partTransform.transformPosition(corner);
 			}
@@ -124,7 +133,7 @@ public final class HitDetectionMeshDebugRenderer {
 		for (int i = 0; i < 8; i++) {
 			for (int bit = 1; bit < 8; bit <<= 1) {
 				if ((i & bit) == 0) {
-					tudursvehiclemod$cachedLines.add(new CachedLine(corners[i], corners[i | bit], DEBUG_DAMAGE_ZONE_COLOR));
+					tudursvehiclemod$cachedLines.add(new CachedLine(corners[i], corners[i | bit], color));
 				}
 			}
 		}
@@ -143,6 +152,10 @@ public final class HitDetectionMeshDebugRenderer {
 			// A zone on a moving part moves with it (AbstractVehicleEntity.tudursvehiclemod$getPartTransform()).
 			org.joml.Matrix4f partTransform = zone.part().map(vehicle::tudursvehiclemod$getPartTransform).orElse(null);
 			tudursvehiclemod$drawZone(zone, partTransform, bodyRotation, scale, vehicleX, vehicleY, vehicleZ);
+		}
+		// Its mesh collision exclusion boxes (asset.MeshContactExclusions), green - the "lowest" share isn't drawn.
+		for (com.example.tudursvehiclemod.asset.MeshContactExclusions.Box box : com.example.tudursvehiclemod.asset.MeshContactExclusions.of(vehicle.getVehicleDefinitionId()).boxes()) {
+			tudursvehiclemod$drawBox(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ(), null, bodyRotation, scale, vehicleX, vehicleY, vehicleZ, DEBUG_CONTACT_EXCLUSION_COLOR);
 		}
 
 		Set<String> animatedNames = AbstractVehicleEntity.tudursvehiclemod$getAnimatedPartNames(def);

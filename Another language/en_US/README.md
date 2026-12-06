@@ -445,7 +445,8 @@ drawn as-is (or nearly as-is) with no code changes.
     from where the gear touches the ground up to the bottom of the
     fuselage), and comes back up as its gear comes down after the repair.
     Without one in the vehicle JSON it is worked out from how far the
-    landing gear parts reach below the main body, and recorded in
+    landing gear parts (wheels among their child parts too) reach below the
+    main body, and recorded in
     `tudursvehiclemod-generated` ([Readme_Vehicle.md](Readme_Vehicle.md))
   - The gear can't be worked with G while belly-landed (the repair lowers it)
   - The amounts are the server settings `bellyLandingDamageFraction` and
@@ -751,8 +752,13 @@ size, so contact with a large vehicle was hardly ever found before.
 - Contacts are worked out only when something asks. For now that is an
   aircraft's collision damage at speed:
   - Between two vehicles, damage is worked out from their relative speed.
-  - A contact on the lowest 20% of the aircraft's height (the wheels, the
-    belly) is taken as landing on or resting on a deck, not a collision.
+  - Where two vehicles overlap inside either one's collision exclusion
+    areas, it's no collision: by default a runway's area from 2 blocks
+    under its deck to 2 blocks above it (an aircraft rolling, taking off
+    and landing on a carrier's deck), and the lowest 20% of an aircraft's
+    height (the wheels, the belly). A vehicle's areas can be set with
+    `mesh_collision_exclusions` (see
+    [Readme_Vehicle.md](Readme_Vehicle.md)).
   - A Car driving into a mob or a player on foot at about 14 km/h or more
     hurts both. A car with `weight_type` `tank` hurts only the one it hits
     (see `weight_type` in [Readme_Vehicle.md](Readme_Vehicle.md)).

@@ -32,8 +32,17 @@ import net.minecraft.world.phys.Vec3;
  * <p>Server thread only. */
 public final class VehicleContacts {
 
-	/** One contact: what the vehicle touches, roughly where (the average of the overlapping sample points), and how many sample points overlap - a rough measure of how deep. */
-	public record Contact(Entity other, Vec3 point, int overlap) {
+	/** One contact: what the vehicle touches, roughly where (the average of the overlapping sample points), and how many sample points overlap - a rough measure of how deep; and the same for the sample points that count as a collision (between two vehicles, those outside both one's mesh collision exclusion areas - asset.MeshContactExclusions; collisionPoint null when there are none). */
+	public record Contact(Entity other, Vec3 point, int overlap, Vec3 collisionPoint, int collisionOverlap) {
+		/** A contact all of which counts as a collision. */
+		public Contact(Entity other, Vec3 point, int overlap) {
+			this(other, point, overlap, point, overlap);
+		}
+
+		/** Whether any of it counts as a collision: between two vehicles, some of the overlap is outside both one's mesh collision exclusion areas (asset.MeshContactExclusions). */
+		public boolean isCollision() {
+			return this.collisionPoint != null;
+		}
 	}
 
 	/** Most points sampled for one pair of vehicles. */
@@ -152,7 +161,7 @@ public final class VehicleContacts {
 			if (otherContacts != null) {
 				for (Contact contact : otherContacts) {
 					if (contact.other() == vehicle) {
-						contacts.add(new Contact(other, contact.point(), contact.overlap()));
+						contacts.add(new Contact(other, contact.point(), contact.overlap(), contact.collisionPoint(), contact.collisionOverlap()));
 					}
 				}
 				continue;
@@ -208,15 +217,47 @@ public final class VehicleContacts {
 		}
 
 		boolean isSolidAt(double x, double y, double z) {
+			Vector3f local = this.toLocal(x, y, z);
+			return this.grid.isSolid(local.x, local.y, local.z);
+		}
+
+		/** A world point in the model's own coordinates. */
+		Vector3f toLocal(double x, double y, double z) {
 			Vector3f local = new Vector3f((float) (x - this.position.x), (float) (y - this.position.y), (float) (z - this.position.z));
 			this.inverseRotation.transform(local);
-			local.div(this.scale);
-			return this.grid.isSolid(local.x, local.y, local.z);
+			return local.div(this.scale);
 		}
 
 		/** World size of one cell. */
 		double cellWorld() {
 			return this.grid.cellSize() * this.scale;
+		}
+	}
+
+	/** A vehicle's mesh collision exclusion areas (asset.MeshContactExclusions) placed as its grid is: its boxes, and the lowest share of its grid's height. */
+	private record Exclusions(Pose pose, List<com.example.tudursvehiclemod.asset.MeshContactExclusions.Box> boxes, float lowest) {
+		/** null when the vehicle has none. */
+		static Exclusions of(Pose pose) {
+			AbstractVehicleEntity vehicle = pose.vehicle();
+			com.example.tudursvehiclemod.asset.MeshContactExclusions.Areas areas = com.example.tudursvehiclemod.asset.MeshContactExclusions.of(vehicle.getVehicleDefinitionId());
+			float lowest = areas.lowestOr(vehicle.tudursvehiclemod$getDefaultMeshContactLowest());
+			return areas.boxes().isEmpty() && lowest <= 0f ? null : new Exclusions(pose, areas.boxes(), lowest);
+		}
+
+		boolean contains(double x, double y, double z) {
+			Vector3f local = this.pose.toLocal(x, y, z);
+			if (this.lowest > 0f) {
+				float[] b = this.pose.grid().bounds();
+				if ((local.y - b[1]) / Math.max(1.0e-6f, b[4] - b[1]) < this.lowest) {
+					return true;
+				}
+			}
+			for (com.example.tudursvehiclemod.asset.MeshContactExclusions.Box box : this.boxes) {
+				if (box.contains(local.x, local.y, local.z)) {
+					return true;
+				}
+			}
+			return false;
 		}
 	}
 
@@ -228,13 +269,17 @@ public final class VehicleContacts {
 		if (samples > MAX_PAIR_SAMPLES) {
 			spacing *= Math.cbrt(samples / MAX_PAIR_SAMPLES);
 		}
-		return tudursvehiclemod$sample(region, spacing, other, (x, y, z) -> a.isSolidAt(x, y, z) && b.isSolidAt(x, y, z));
+		Exclusions aAreas = Exclusions.of(a);
+		Exclusions bAreas = Exclusions.of(b);
+		PointTest excluded = aAreas == null && bAreas == null ? null
+				: (x, y, z) -> (aAreas != null && aAreas.contains(x, y, z)) || (bAreas != null && bAreas.contains(x, y, z));
+		return tudursvehiclemod$sample(region, spacing, other, (x, y, z) -> a.isSolidAt(x, y, z) && b.isSolidAt(x, y, z), excluded);
 	}
 
 	private static Contact tudursvehiclemod$entityOverlap(Pose vehicle, LivingEntity entity) {
 		AABB box = entity.getBoundingBox();
 		double spacing = Math.min(vehicle.cellWorld(), 0.5);
-		return tudursvehiclemod$sample(box, spacing, entity, vehicle::isSolidAt);
+		return tudursvehiclemod$sample(box, spacing, entity, vehicle::isSolidAt, null);
 	}
 
 	@FunctionalInterface
@@ -242,8 +287,8 @@ public final class VehicleContacts {
 		boolean test(double x, double y, double z);
 	}
 
-	/** Samples region on a grid of the given spacing (always reaching both faces of each axis), returning a contact at the average of the points that pass, or null if none does. */
-	private static Contact tudursvehiclemod$sample(AABB region, double spacing, Entity other, PointTest test) {
+	/** Samples region on a grid of the given spacing (always reaching both faces of each axis), returning a contact at the average of the points that pass, or null if none does - its collision point the average of those that excluded (if given) doesn't take out, null if it takes them all. */
+	private static Contact tudursvehiclemod$sample(AABB region, double spacing, Entity other, PointTest test, PointTest excluded) {
 		int nx = Math.max(1, (int) Math.ceil(region.getXsize() / spacing));
 		int ny = Math.max(1, (int) Math.ceil(region.getYsize() / spacing));
 		int nz = Math.max(1, (int) Math.ceil(region.getZsize() / spacing));
@@ -251,6 +296,10 @@ public final class VehicleContacts {
 		double sumY = 0;
 		double sumZ = 0;
 		int hits = 0;
+		double countedX = 0;
+		double countedY = 0;
+		double countedZ = 0;
+		int counted = 0;
 		for (int iz = 0; iz <= nz; iz++) {
 			double z = region.minZ + region.getZsize() * iz / nz;
 			for (int iy = 0; iy <= ny; iy++) {
@@ -262,11 +311,21 @@ public final class VehicleContacts {
 						sumY += y;
 						sumZ += z;
 						hits++;
+						if (excluded == null || !excluded.test(x, y, z)) {
+							countedX += x;
+							countedY += y;
+							countedZ += z;
+							counted++;
+						}
 					}
 				}
 			}
 		}
-		return hits == 0 ? null : new Contact(other, new Vec3(sumX / hits, sumY / hits, sumZ / hits), hits);
+		if (hits == 0) {
+			return null;
+		}
+		Vec3 collision = counted == 0 ? null : new Vec3(countedX / counted, countedY / counted, countedZ / counted);
+		return new Contact(other, new Vec3(sumX / hits, sumY / hits, sumZ / hits), hits, collision, counted);
 	}
 
 	/** Where point is on the vehicle's own vertical axis, from the bottom of its grid (0) to the top (1) - for telling the underside of an aircraft resting on a deck from its nose flying into a superstructure. NaN without a grid. */

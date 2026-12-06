@@ -29,7 +29,7 @@ public class VehicleDefinitionReloadListener implements SimpleSynchronousResourc
 		return Identifier.fromNamespaceAndPath("tudursvehiclemod", "vehicle_definitions");
 	}
 
-	/** What a reload reads from the vehicle files beside the definitions themselves - kept outside the VehicleDefinition record (which addon mods build in code), each in its own side map, by vehicle id. Every file read goes through read(); apply() puts them all in place, before VehicleRegistry.setAll() (which works out the belly landing offsets left from the explicit ones). */
+	/** What a reload reads from the vehicle files beside the definitions themselves - kept outside the VehicleDefinition record (which addon mods build in code), each in its own side map, by vehicle id. Every file read goes through read(); apply() puts them all in place, before VehicleRegistry.setAll() (which works out the belly landing offsets and mesh collision exclusion areas left from the explicit ones). */
 	private static final class Extras {
 		final Map<Identifier, java.util.List<DamageZone>> zones = new HashMap<>();
 		final Map<Identifier, Float> bellyOffsets = BellyLandingOffsets.newMap();
@@ -37,6 +37,7 @@ public class VehicleDefinitionReloadListener implements SimpleSynchronousResourc
 		final Map<Identifier, ElevatorParts.Surfaces> elevators = ElevatorParts.newMap();
 		final Map<Identifier, RollSettings.Values> rolls = RollSettings.newMap();
 		final Map<Identifier, PartLinks.Links> partLinks = PartLinks.newMap();
+		final Map<Identifier, MeshContactExclusions.Areas> contactExclusions = MeshContactExclusions.newMap();
 
 		/** One vehicle file's extras (each replacing whatever an earlier file with the same id had, so the definition and its extras always come from the same file). */
 		void read(Identifier vehicleId, com.google.gson.JsonElement json) {
@@ -46,6 +47,7 @@ public class VehicleDefinitionReloadListener implements SimpleSynchronousResourc
 			ElevatorParts.read(vehicleId, json, this.elevators);
 			RollSettings.read(vehicleId, json, this.rolls);
 			PartLinks.read(vehicleId, json, this.partLinks);
+			MeshContactExclusions.read(vehicleId, json, this.contactExclusions);
 		}
 
 		void apply() {
@@ -55,6 +57,7 @@ public class VehicleDefinitionReloadListener implements SimpleSynchronousResourc
 			ElevatorParts.setAll(this.elevators);
 			RollSettings.setAll(this.rolls);
 			PartLinks.setAll(this.partLinks);
+			MeshContactExclusions.setExplicit(this.contactExclusions);
 		}
 	}
 

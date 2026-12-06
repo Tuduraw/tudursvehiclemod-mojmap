@@ -2651,6 +2651,11 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 	protected void tudursvehiclemod$onJustLanded() {
 	}
 
+	/** The lowest share of this vehicle's shape that doesn't count in collisions with other vehicles when its definition sets no mesh collision exclusion areas of its own, nor a "lowest" share (asset.MeshContactExclusions) - 0 here; an aircraft's underside (AircraftEntity). */
+	public float tudursvehiclemod$getDefaultMeshContactLowest() {
+		return 0f;
+	}
+
 	/** Whether this vehicle's model has a landing gear part (a toggle part with the landing_gear or landing_gear_reversed trigger) - one without has fixed gear, or none, as far as landing goes. */
 	public boolean tudursvehiclemod$hasLandingGearPart() {
 		VehicleDefinition def = this.getDefinition();

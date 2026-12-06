@@ -203,9 +203,12 @@ Under each field's own heading, an actual example entry is given as
 - **When omitted (worked out)**: from the model, the lowest point of the
   main body minus the lowest point of the landing gear parts.
   - Landing gear parts: the `toggle_parts` with the `landing_gear` or
-    `landing_gear_reversed` trigger, measured as they stand with the gear
-    down (a `landing_gear_reversed` part is modelled up, so it is moved to
-    the far end of its movement first)
+    `landing_gear_reversed` trigger, and the parts moving with them (wheels
+    among their `child_parts`, children's children too; a gear leg that is
+    itself the child of another toggle part, a wing say, counts too),
+    measured as they stand with the gear down (a `landing_gear_reversed`
+    part is modelled up, so it is moved to the far end of its movement
+    first; parent toggle parts at rest)
   - Main body: the OBJ groups no part entry names (`toggle_parts`,
     `spinning_parts`, `weapon_parts`, wheels and so on) - gear hatches and
     other moving parts are left out
@@ -219,19 +222,30 @@ Under each field's own heading, an actual example entry is given as
   data loads (start-up, `/reload`, and on a multiplayer client when it
   connects).
   ```
-  1
+  2
   source parts
   model tudur_sample:models/obj/sample_aircraft.obj
   gear $gear_main_l,$gear_main_r,$gear_nose
+  method 2
+  computed 0.775
   offset 0.775
   ```
   - `source`: `json` (the vehicle JSON's value, recorded), `parts` (worked
     out from the parts), `none` (no landing gear parts: `0`)
+  - `gear`: the groups measured as the landing gear (child parts
+    included); `method`: the version of the working-out; `computed`: the
+    value worked out; `offset`: the value used
   - Without a value in the vehicle JSON the file's `offset` is used as it
     is, so it can be adjusted by hand there - unless its `model` or `gear`
-    (the landing gear part names) no longer match the vehicle data, when it
-    is worked out again; a `source json` record (the value since removed
-    from the vehicle JSON) is worked out again too
+    no longer match the vehicle data, when it is worked out again; a
+    `source json` record (the value since removed from the vehicle JSON)
+    is worked out again too
+  - When the working-out has changed (a record with an older `method`), a
+    record whose `offset` is its `computed` value (not edited) is worked
+    out again, an edited one kept. A record from before (`1` on its first
+    line) is worked out again if it holds what the earlier working-out
+    gives, or `0`
+  - Nothing is recorded when the model can't be found or read
   - A change to the OBJ's geometry alone isn't noticed - delete the record
     file after one
 - **Example**:
@@ -751,6 +765,61 @@ How it behaves once tilted:
   `StatusEffectChance` (`Readme_Weapon.md`). Absent: the server
   settings' chances as they are
 - **Example**: `"status_effect_chance": 0.5`
+
+### `mesh_collision_exclusions`
+- **Format**: array of objects (default: worked out, see below)
+- **Description**: Unique to this mod. Where this vehicle's shape doesn't
+  count in the shape contacts between vehicles (README, "Contact detection
+  by vehicle shape"): of the points where two vehicles' shapes overlap,
+  those inside either vehicle's areas are no collision (an aircraft takes
+  crash damage only when some of the overlap is outside them). For tuning
+  cases such as an aircraft taking crash damage as it takes off from a
+  carrier's deck.
+  - `center`, `size`: a box - its centre and size (each axis's full length)
+    as `[x, y, z]`, in the model's (OBJ) coordinates before `scale` (as
+    `damage_zones`). It turns with the vehicle
+  - `lowest`: the share of the vehicle's shape from the bottom up (`0` to
+    `1`), as a share of its height in its own frame
+  - `[]` (an empty array): no areas at all (nothing worked out either)
+- **When omitted (worked out)**:
+  - For each runway (`runways`), its area (`center_x`, `width`,
+    `start_z` to `end_z`) from 2 blocks under its deck to 2 blocks above it;
+    for a runway moving with a hatch (an elevator) all the way it travels.
+    A runway's deck is a collision box of its own, so landing impacts and
+    flying into a deck's edge are as before. Whatever stands within the
+    runway's area up to 2 blocks above the deck - the bottom of an island
+    reaching into it, say - is inside too (give areas explicitly to narrow
+    them)
+  - For an aircraft (VTOLs included), also the lowest 20% of its shape
+    (as `lowest: 0.2` - its wheels and belly resting or landing on a deck).
+    Not when areas are given explicitly
+- **Record file**: the worked-out areas are recorded per vehicle in
+  `tudursvehiclemod-generated/<namespace>/vehicles/<path>.mesh-collision-exclusions.txt`
+  in the addon holding the model (as `belly_landing_offset` is). A `box`
+  line is `centre-x centre-y centre-z size-x size-y size-z`. Without a
+  value in the vehicle JSON the file's `box` lines (and any `lowest` line
+  added by hand) are used as they are, so they can be adjusted there -
+  unless its `model` or `runways` (the runways and `scale`, and how the
+  areas are worked out) no longer match the vehicle data, when they are
+  worked out again.
+  ```
+  1
+  source runways
+  model tudur_sample:models/obj/sample_ship.obj
+  runways depth=2.0;clearance=2.0;scale=1.0;15.0,0.0,4.6,-30.0,30.0,0.0,0.0,0.0;...
+  box 0.0 4.6 0.0 15.0 4.0 60.0
+  ```
+  - `source`: `json` (the vehicle JSON's areas, recorded), `runways`
+    (worked out from the runways), `none` (no runways)
+- With "Hit-detection mesh debug" on in the debug menu, the boxes are drawn
+  as green frames (`lowest` isn't drawn).
+- **Example**:
+  ```json
+  "mesh_collision_exclusions": [
+    { "center": [0, 4.6, 0], "size": [15, 4, 60] },
+    { "lowest": 0.15 }
+  ]
+  ```
 
 ### `damage_factor`
 - **Format**: float (default: `1.0`)
@@ -1382,6 +1451,15 @@ An example combining multiple decks/elevators:
   { "width": 5.0, "center_x": 0.0, "height_y": 2.0, "start_z": -3.0, "end_z": 3.0, "hatch_offset_y": -8.0, "hatch_move_speed": 2.0 }
 ]
 ```
+
+### Contacts between vehicles on the runway
+
+Within a runway's area, from 2 blocks under its deck to 2 blocks above it,
+another vehicle's shape overlapping this vehicle's is no collision (the
+worked-out `mesh_collision_exclusions`, see "5. Health/fuel/inventory"):
+an aircraft's tail touching the deck as it lifts its nose to take off, or
+its wing brushing a fitting on the deck, does it no damage. Change the
+areas with `mesh_collision_exclusions`.
 
 ### Combining with the carrier-aircraft-launching weapon (`Type = CARRIER`)
 

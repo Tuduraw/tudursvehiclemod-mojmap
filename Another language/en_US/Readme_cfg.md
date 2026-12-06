@@ -524,7 +524,9 @@ screen, so changing them requires editing the file directly.
   so on) and reads the OBJ files again. The track roller disk cache
   (`.track-roller-bounds.txt`) and the belly landing offset records
   (`.belly-landing-offset.txt`) don't notice a changed OBJ - delete them by
-  hand after editing a model.
+  hand after editing a model. The collision exclusion area records
+  (`.mesh-collision-exclusions.txt`) come from the runway definitions, and
+  are made again when those change.
 
 ### `fireSupportDesignatorRange` (server settings)
 

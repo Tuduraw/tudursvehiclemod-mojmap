@@ -8,13 +8,12 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.resources.Identifier;
-import org.joml.Quaternionf;
+import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,13 +22,16 @@ import org.slf4j.LoggerFactory;
  *
  * <ul>
  * <li>The vehicle file's "belly_landing_offset", when it has one (0 included: no offset). Read by VehicleDefinitionReloadListener from the same file as the definition - as DamageZone is - rather than kept in the VehicleDefinition record, so adding it changes no constructor (addon mods build VehicleDefinitions themselves).</li>
- * <li>Without one, from the model: the lowest point of the main body (every OBJ group no part of the definition animates) minus the lowest point of the landing gear parts (toggle parts with the landing_gear or landing_gear_reversed trigger) as they stand with the gear down - a landing_gear_reversed part is modelled up, so it is turned into its down pose first. None below the body: 0. No landing gear part: 0.</li>
+ * <li>Without one, from the model: the lowest point of the main body (every OBJ group no part of the definition animates) minus the lowest point of the landing gear as it stands with the gear down. The landing gear is every toggle part with the landing_gear or landing_gear_reversed trigger, and every group moving with one (asset.PartLinks - a wheel among a gear leg's "child_parts", or a gear leg that is itself the child of another toggle part, a wing, say); each is put in its gear-down pose as the renderer would draw it: the toggle parts it moves with, outermost first (each at rest - a landing_gear part as modelled, a landing_gear_reversed one, modelled up, turned to its far end), then its own. None below the body: 0. No landing gear part: 0.</li>
  * </ul>
- * Whichever it is gets recorded per vehicle in a generated file, as the track roller sizes are (ServerObjModelTrackRollerBounds): &lt;addon&gt;/tudursvehiclemod-generated/&lt;namespace&gt;/vehicles/&lt;path&gt;.belly-landing-offset.txt, in the addon pack holding the vehicle's model (else tudursvehiclemod-generated-cache/ beside the addons folder). Without a value in the vehicle file, a recorded one is used as it is - so it can be adjusted by hand there - while it still matches the vehicle's model and landing gear parts; otherwise (or when it was recorded from the vehicle file's own value, since removed) it is worked out again. Delete the file after changing the model's geometry. Worked out once per vehicle per load (VehicleRegistry.setAll()), on the server and on a client alike. */
+ * Whichever it is gets recorded per vehicle in a generated file (GeneratedRecords): &lt;addon&gt;/tudursvehiclemod-generated/&lt;namespace&gt;/vehicles/&lt;path&gt;.belly-landing-offset.txt. Without a value in the vehicle file, a recorded one is used as it is - so it can be adjusted by hand there - while it still matches the vehicle's model and landing gear groups; otherwise (or when it was recorded from the vehicle file's own value, since removed) it is worked out again. The file also keeps the value as worked out ("computed") and by which version of the working-out ("method"): when the working-out has changed since, an offset nobody edited is worked out again, an edited one kept. Nothing is recorded when the model can't be found or read. Delete the file after changing the model's geometry. Worked out once per vehicle per load (VehicleRegistry.setAll()), on the server and on a client alike. */
 public final class BellyLandingOffsets {
 
 	private static final Logger LOGGER = LoggerFactory.getLogger("VehicleMod/BellyLandingOffsets");
-	private static final int FILE_FORMAT_VERSION = 1;
+	private static final String RECORD_SUFFIX = ".belly-landing-offset.txt";
+	private static final int FILE_FORMAT_VERSION = 2;
+	/** The working-out's version: 1 - gear toggle parts alone (version 1 files); 2 - with the groups moving with them. */
+	private static final int METHOD = 2;
 
 	private BellyLandingOffsets() {
 	}
@@ -84,8 +86,8 @@ public final class BellyLandingOffsets {
 		return new HashMap<>();
 	}
 
-	/** What a generated file holds: where the value came from ("json", "parts", "none"), the model and landing gear parts it was worked out for, and the value. */
-	private record Recorded(String source, String model, String gear, float offset) {
+/** What a generated file holds: where the value came from ("json", "parts", "none"), the model and landing gear groups it was worked out for, the working-out's version, the value as worked out and the value used (the same, unless edited by hand). A version 1 file has no method or computed value (method 1, computed unknown). */
+	private record Recorded(String source, String model, String gear, int method, float computed, float offset) {
 	}
 
 	private static float resolve(Identifier vehicleId) {
@@ -94,98 +96,152 @@ public final class BellyLandingOffsets {
 		if (def == null) {
 			return fromFile != null ? fromFile : 0f;
 		}
-		List<TogglePart> gearParts = new ArrayList<>();
-		Set<String> gearNames = new TreeSet<>();
-		for (TogglePart part : def.toggleParts()) {
-			if ("landing_gear".equals(part.trigger()) || "landing_gear_reversed".equals(part.trigger())) {
-				gearParts.add(part);
-				gearNames.add(part.part());
-			}
-		}
+		Map<String, List<TogglePart>> gear = gearGroups(def, vehicleId, false);
 		String model = def.model().toString();
-		String gear = String.join(",", gearNames);
-		Path recordFile = recordPath(vehicleId, def.model());
+		String gearNames = String.join(",", new TreeSet<>(gear.keySet()));
+		Path recordFile = GeneratedRecords.path(vehicleId, def.model(), RECORD_SUFFIX);
 		if (fromFile != null) {
-			write(recordFile, new Recorded("json", model, gear, fromFile));
+			write(recordFile, new Recorded("json", model, gearNames, METHOD, fromFile, fromFile));
 			return fromFile;
 		}
-		Recorded recorded = recordFile != null && Files.isRegularFile(recordFile) ? readRecord(recordFile) : null;
-		if (recorded != null && !"json".equals(recorded.source()) && recorded.model().equals(model) && recorded.gear().equals(gear)) {
+		Recorded recorded = readRecord(recordFile);
+		boolean sameModel = recorded != null && !"json".equals(recorded.source()) && recorded.model().equals(model);
+		if (sameModel && recorded.method() == METHOD && recorded.gear().equals(gearNames)) {
 			return recorded.offset();
 		}
-		float computed = 0f;
-		if (!gearParts.isEmpty()) {
-			Path modelFile = ServerAssetFiles.find(def.model());
-			if (modelFile == null) {
-				LOGGER.warn("Could not find the model {} of {} - no belly landing offset worked out", def.model(), vehicleId);
-			} else {
-				computed = compute(modelFile, def, gearParts, vehicleId);
+		Path modelFile = gear.isEmpty() ? null : ServerAssetFiles.find(def.model());
+		if (sameModel && recorded.method() != METHOD) {
+			// Recorded by an earlier working-out (gear groups named as that one named them): kept if it was edited by hand, worked out again if not. A version 1 file doesn't say what was worked out, so that's worked out the old way to compare - except for 0, which was what the old way gave a gear it missed, so it's never taken for an edit.
+			String earlierGear = recorded.method() == 1 ? String.join(",", new TreeSet<>(gearGroups(def, vehicleId, true).keySet())) : gearNames;
+			if (recorded.gear().equals(earlierGear)) {
+				float earlier = recorded.method() != 1 ? recorded.computed()
+						: recorded.offset() == 0f || modelFile == null ? recorded.offset()
+						: compute(modelFile, def, vehicleId, true);
+				if (recorded.offset() != earlier) {
+					return recorded.offset();
+				}
 			}
 		}
-		write(recordFile, new Recorded(gearParts.isEmpty() ? "none" : "parts", model, gear, computed));
+		float computed = 0f;
+		if (!gear.isEmpty()) {
+			if (modelFile == null) {
+				LOGGER.warn("Could not find the model {} of {} - no belly landing offset worked out", def.model(), vehicleId);
+				return sameModel ? recorded.offset() : 0f;
+			}
+			computed = compute(modelFile, def, vehicleId, false);
+			if (Float.isNaN(computed)) {
+				return 0f;
+			}
+		}
+		write(recordFile, new Recorded(gear.isEmpty() ? "none" : "parts", model, gearNames, METHOD, computed, computed));
 		return computed;
 	}
 
-	/** The lowest point of the main body minus the lowest point of the landing gear parts in their down pose (0 when the gear isn't below the body, or either is missing from the model). Plain OBJ read (v/o/g/f, negative indices), group names as ObjModel takes them (the first word after o/g). */
-	static float compute(Path modelFile, VehicleDefinition def, List<TogglePart> gearParts, Identifier vehicleId) {
+	/** The landing gear's OBJ groups, each with the toggle parts that move it, innermost (its own, when it is one) first: every toggle part with the landing_gear or landing_gear_reversed trigger, and every group moving with one (PartLinks - its child, or its child's child). legacy: the gear toggle parts alone, each with only itself (method 1). */
+	static Map<String, List<TogglePart>> gearGroups(VehicleDefinition def, Identifier vehicleId, boolean legacy) {
+		Map<String, TogglePart> toggles = new HashMap<>();
+		for (TogglePart part : def.toggleParts()) {
+			toggles.putIfAbsent(part.part(), part);
+		}
+		Map<String, List<TogglePart>> gear = new HashMap<>();
+		if (legacy) {
+			for (TogglePart part : def.toggleParts()) {
+				if (isGear(part)) {
+					gear.put(part.part(), List.of(part));
+				}
+			}
+			return gear;
+		}
+		Map<String, String> parents = PartLinks.of(vehicleId).parentOfPart();
+		Set<String> groups = new HashSet<>(toggles.keySet());
+		groups.addAll(parents.keySet());
+		for (String group : groups) {
+			List<TogglePart> chain = new ArrayList<>();
+			TogglePart own = toggles.get(group);
+			if (own != null) {
+				chain.add(own);
+			}
+			String parent = parents.get(group);
+			while (parent != null && chain.size() < PartLinks.MAX_DEPTH) {
+				TogglePart toggle = toggles.get(parent);
+				if (toggle == null || chain.contains(toggle)) {
+					break;
+				}
+				chain.add(toggle);
+				parent = parents.get(toggle.part());
+			}
+			if (chain.stream().anyMatch(BellyLandingOffsets::isGear)) {
+				gear.put(group, List.copyOf(chain));
+			}
+		}
+		return gear;
+	}
+
+	private static boolean isGear(TogglePart part) {
+		return "landing_gear".equals(part.trigger()) || "landing_gear_reversed".equals(part.trigger());
+	}
+
+	/** The lowest point of the main body minus the lowest point of the landing gear groups (gearGroups()) in their gear-down pose (0 when the gear isn't below the body, or either is missing from the model; NaN when the model can't be read). Plain OBJ read (v/o/g/f, negative indices), group names as ObjModel takes them (the first word after o/g). legacy: the working-out of method 1. */
+	static float compute(Path modelFile, VehicleDefinition def, Identifier vehicleId, boolean legacy) {
 		Set<String> animated = animatedPartNames(def);
 		ElevatorParts.of(vehicleId).forEach(part -> animated.add(part.part()));
 		ElevatorParts.rudders(vehicleId).forEach(part -> animated.add(part.part()));
 		// Groups moving with a toggle part (PartLinks) aren't the static body either.
 		animated.addAll(PartLinks.of(vehicleId).parentOfPart().keySet());
-		Map<String, TogglePart> gearByName = new HashMap<>();
-		for (TogglePart part : gearParts) {
-			gearByName.put(part.part(), part);
-		}
+		Map<String, List<TogglePart>> gear = gearGroups(def, vehicleId, legacy);
 		List<float[]> vertices = new ArrayList<>();
 		Map<String, Set<Integer>> gearVertices = new HashMap<>();
 		float bodyMinY = Float.MAX_VALUE;
 		String group = "";
 		try {
 			for (String rawLine : Files.readAllLines(modelFile)) {
-				String line = rawLine.strip();
-				if (line.startsWith("v ")) {
-					String[] parts = line.split("\\s+");
-					if (parts.length >= 4) {
-						vertices.add(new float[]{Float.parseFloat(parts[1]), Float.parseFloat(parts[2]), Float.parseFloat(parts[3])});
+				String[] parts = rawLine.strip().split("\\s+");
+				switch (parts[0]) {
+					case "v" -> {
+						if (parts.length >= 4) {
+							vertices.add(new float[]{Float.parseFloat(parts[1]), Float.parseFloat(parts[2]), Float.parseFloat(parts[3])});
+						}
 					}
-				} else if (line.startsWith("o ") || line.startsWith("g ")) {
-					String[] parts = line.split("\\s+");
-					group = parts.length > 1 ? parts[1] : "";
-				} else if (line.startsWith("f ")) {
-					boolean isGear = gearByName.containsKey(group);
-					if (!isGear && animated.contains(group)) {
-						continue;
-					}
-					String[] parts = line.split("\\s+");
-					for (int i = 1; i < parts.length; i++) {
-						String indexPart = parts[i].split("/")[0];
-						if (indexPart.isEmpty()) {
+					case "o", "g" -> group = parts.length > 1 ? parts[1] : "";
+					case "f" -> {
+						boolean isGear = gear.containsKey(group);
+						if (!isGear && animated.contains(group)) {
 							continue;
 						}
-						int index = Integer.parseInt(indexPart);
-						int resolved = index > 0 ? index - 1 : vertices.size() + index;
-						if (resolved < 0 || resolved >= vertices.size()) {
-							continue;
+						for (int i = 1; i < parts.length; i++) {
+							String indexPart = parts[i].split("/")[0];
+							if (indexPart.isEmpty()) {
+								continue;
+							}
+							int index = Integer.parseInt(indexPart);
+							int resolved = index > 0 ? index - 1 : vertices.size() + index;
+							if (resolved < 0 || resolved >= vertices.size()) {
+								continue;
+							}
+							if (isGear) {
+								gearVertices.computeIfAbsent(group, k -> new HashSet<>()).add(resolved);
+							} else {
+								bodyMinY = Math.min(bodyMinY, vertices.get(resolved)[1]);
+							}
 						}
-						if (isGear) {
-							gearVertices.computeIfAbsent(group, k -> new HashSet<>()).add(resolved);
-						} else {
-							bodyMinY = Math.min(bodyMinY, vertices.get(resolved)[1]);
-						}
+					}
+					default -> {
 					}
 				}
 			}
 		} catch (IOException | NumberFormatException e) {
 			LOGGER.warn("Failed to read {} for its belly landing offset", modelFile, e);
-			return 0f;
+			return Float.NaN;
 		}
 		float gearMinY = Float.MAX_VALUE;
 		Vector3f point = new Vector3f();
 		for (Map.Entry<String, Set<Integer>> entry : gearVertices.entrySet()) {
-			TogglePart part = gearByName.get(entry.getKey());
-			// The pose the gear is drawn in with the gear down (gear progress 0): a landing_gear part as modelled, a landing_gear_reversed one at the far end of its movement - the renderer's own matrix (AbstractVehicleEntity.tudursvehiclemod$togglePartMatrix() turns a reversed part round itself).
-			org.joml.Matrix4f pose = com.example.tudursvehiclemod.entity.AbstractVehicleEntity.tudursvehiclemod$togglePartMatrix(part, 0f);
+			// The pose the group is drawn in with the gear down (gear progress 0, every other toggle part at rest): the toggle parts it moves with, outermost first, then its own - the renderer's own matrices (AbstractVehicleEntity.tudursvehiclemod$togglePartMatrix() turns a landing_gear_reversed part round itself).
+			List<TogglePart> chain = gear.get(entry.getKey());
+			Matrix4f pose = new Matrix4f();
+			for (int i = chain.size() - 1; i >= 0; i--) {
+				pose.mul(com.example.tudursvehiclemod.entity.AbstractVehicleEntity.tudursvehiclemod$togglePartMatrix(chain.get(i), 0f));
+			}
 			for (int index : entry.getValue()) {
 				float[] v = vertices.get(index);
 				pose.transformPosition(v[0], v[1], v[2], point);
@@ -214,60 +270,30 @@ public final class BellyLandingOffsets {
 		return names;
 	}
 
-	/** &lt;addon&gt;/tudursvehiclemod-generated/&lt;namespace&gt;/vehicles/&lt;path&gt;.belly-landing-offset.txt in the addon pack holding the model, else tudursvehiclemod-generated-cache/ beside the addons folder (ServerObjModelTrackRollerBounds' own convention). */
-	private static Path recordPath(Identifier vehicleId, Identifier modelId) {
-		String modelPath = "assets/" + modelId.getNamespace() + "/" + modelId.getPath();
-		String recordRelative = "tudursvehiclemod-generated/" + vehicleId.getNamespace() + "/vehicles/" + vehicleId.getPath() + ".belly-landing-offset.txt";
-		for (Path addonDir : AddonPaths.listSubdirectories(AddonPaths.getAddonsRoot())) {
-			if (Files.isRegularFile(addonDir.resolve(modelPath))) {
-				return addonDir.resolve(recordRelative);
-			}
-		}
-		return AddonPaths.getAddonsRoot().resolveSibling("tudursvehiclemod-generated-cache").resolve(recordRelative);
-	}
-
 	private static void write(Path file, Recorded recorded) {
-		if (file == null) {
-			return;
-		}
-		String text = FILE_FORMAT_VERSION + "\n"
+		GeneratedRecords.write(file, FILE_FORMAT_VERSION + "\n"
 				+ "source " + recorded.source() + "\n"
 				+ "model " + recorded.model() + "\n"
 				+ "gear " + recorded.gear() + "\n"
-				+ "offset " + recorded.offset() + "\n";
-		try {
-			if (Files.isRegularFile(file) && Files.readString(file).equals(text)) {
-				return;
-			}
-			Files.createDirectories(file.getParent());
-			Files.writeString(file, text);
-		} catch (IOException e) {
-			LOGGER.warn("Failed to record the belly landing offset in {}", file, e);
-		}
+				+ "method " + recorded.method() + "\n"
+				+ "computed " + recorded.computed() + "\n"
+				+ "offset " + recorded.offset() + "\n");
 	}
 
 	private static Recorded readRecord(Path file) {
+		GeneratedRecords.Read read = GeneratedRecords.read(file);
+		if (read == null || read.version() < 1 || read.version() > FILE_FORMAT_VERSION) {
+			return null;
+		}
 		try {
-			List<String> lines = Files.readAllLines(file);
-			if (lines.isEmpty() || Integer.parseInt(lines.get(0).strip()) != FILE_FORMAT_VERSION) {
-				return null;
-			}
-			Map<String, String> fields = new HashMap<>();
-			for (int i = 1; i < lines.size(); i++) {
-				String line = lines.get(i).strip();
-				int space = line.indexOf(' ');
-				if (space > 0) {
-					fields.put(line.substring(0, space).toLowerCase(Locale.ROOT), line.substring(space + 1).strip());
-				} else if (!line.isEmpty()) {
-					fields.put(line.toLowerCase(Locale.ROOT), "");
-				}
-			}
-			float offset = Float.parseFloat(fields.getOrDefault("offset", "x"));
+			float offset = Float.parseFloat(read.field("offset", "x"));
 			if (!Float.isFinite(offset) || offset < 0f) {
 				return null;
 			}
-			return new Recorded(fields.getOrDefault("source", ""), fields.getOrDefault("model", ""), fields.getOrDefault("gear", ""), offset);
-		} catch (IOException | NumberFormatException e) {
+			int method = read.version() == 1 ? 1 : Integer.parseInt(read.field("method", "x"));
+			float computed = read.version() == 1 ? Float.NaN : Float.parseFloat(read.field("computed", "x"));
+			return new Recorded(read.field("source", ""), read.field("model", ""), read.field("gear", ""), method, computed, offset);
+		} catch (NumberFormatException e) {
 			return null;
 		}
 	}

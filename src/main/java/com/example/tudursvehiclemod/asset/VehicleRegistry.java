@@ -22,6 +22,7 @@ public final class VehicleRegistry {
 		ServerObjModelZExtent.clearCache();
 		com.example.tudursvehiclemod.entity.AbstractVehicleEntity.tudursvehiclemod$clearDefinitionCaches();
 		BellyLandingOffsets.clearResolved();
+		MeshContactExclusions.clearResolved();
 		// Per a further direct request: every UNIQUE model (several
 		// vehicles can share the same one -.distinct() below avoids
 		// redundant work for those) is now pregenerated in PARALLEL rather
@@ -49,8 +50,11 @@ public final class VehicleRegistry {
 					ServerObjModelHitboxes.tudursvehiclemod$pregenerate(model);
 					ServerObjModelTrackRollerBounds.tudursvehiclemod$pregenerate(model);
 				});
-		// Belly landing offsets go by vehicle (a vehicle file's own value, or its model's landing gear parts), each recorded in its own generated file.
-		DEFINITIONS.keySet().stream().parallel().forEach(BellyLandingOffsets::pregenerate);
+		// Belly landing offsets and mesh collision exclusion areas go by vehicle (a vehicle file's own value, or worked out from its model's landing gear parts / its runways), each recorded in its own generated file.
+		DEFINITIONS.keySet().stream().parallel().forEach(id -> {
+			BellyLandingOffsets.pregenerate(id);
+			MeshContactExclusions.pregenerate(id);
+		});
 	}
 
 	public static Optional<VehicleDefinition> get(Identifier id) {

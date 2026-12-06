@@ -529,7 +529,7 @@ public class TvmTestClient implements ClientModInitializer {
 	// -Dtvmtest.speedsync=1: logs the vehicle speed multiplier this client uses (entity.VehicleSpeedScaling) every 100 ticks in a world, for 600 ticks, then quits - change it on the server meanwhile (/tvmtest setspeed <x>) to see it follow.
 	int speedSyncTicks;
 	final java.util.Map<Integer, Integer> farSeen = new java.util.HashMap<>();
-	int driveTicks, driveRuns, driveDoneVehicle = -1;
+	int driveTicks, driveRuns, driveDoneVehicle = -1, driveVehicle = -1;
 	net.minecraft.util.math.Vec3d driveStartPos;
 	double drivePeak, driveLastX, driveLastZ, driveStartX, driveStartZ;
 
@@ -552,7 +552,18 @@ public class TvmTestClient implements ClientModInitializer {
 		}
 		// Once seated in a vehicle (/tvmtest speeddrive <name> on the server): full forward for 200 ticks, peak speed as this client moves it.
 		if (client.player.getVehicle() instanceof com.example.tudursvehiclemod.entity.AbstractVehicleEntity vehicle && vehicle.getId() != driveDoneVehicle) {
+			if (vehicle.getId() != driveVehicle) {
+				// Another vehicle than the one driven so far (dismounted from the last session's, put in a fresh one): from the start.
+				driveVehicle = vehicle.getId();
+				driveTicks = 0;
+				drivePeak = 0;
+			}
 			client.options.forwardKey.setPressed(true);
+			// -Dtvmtest.rotate=<degrees>: an aircraft's pilot looks that far up once it rolls at 50 km/h (the aircraft follows where its pilot looks) - rotating for take-off, as a player would, instead of letting it lift off level.
+			if (System.getProperty("tvmtest.rotate") != null && vehicle instanceof com.example.tudursvehiclemod.entity.AircraftEntity
+					&& vehicle.getVelocity().horizontalLength() * 72.0 > 50.0) {
+				client.player.setPitch(-Float.parseFloat(System.getProperty("tvmtest.rotate")));
+			}
 			// -Dtvmtest.standby: an aircraft into standby mode first (Alt+G's payload), then full throttle.
 			if (driveTicks == 20 && System.getProperty("tvmtest.standby") != null && vehicle instanceof com.example.tudursvehiclemod.entity.AircraftEntity) {
 				net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(new com.example.tudursvehiclemod.network.StandbyTogglePayload());
