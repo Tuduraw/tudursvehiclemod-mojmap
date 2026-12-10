@@ -2363,6 +2363,9 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 			com.example.tudursvehiclemod.ChunkForceTracker.releaseAllOwnedBy(serverWorld, this);
 		}
 		this.carrierMothershipForcedChunks = java.util.Set.of();
+		// Grid cache invalidated with the set itself - see carrierMothershipGridCenterX's own doc.
+		this.carrierMothershipGridCenterX = Integer.MIN_VALUE;
+		this.carrierMothershipGridCenterZ = Integer.MIN_VALUE;
 		if (reason == net.minecraft.world.entity.Entity.RemovalReason.UNLOADED_TO_CHUNK) {
 			return;
 		}
@@ -2696,8 +2699,8 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 			float previous = this.togglePartProgress.getOrDefault(part.part(), 0f);
 			this.prevTogglePartProgress.put(part.part(), previous);
 			// Per CANOPY_OPEN's own doc: moved up from further below (was previously computed only for the speedMultiplier selection) so the target-computation branches below can also select isCanopyOpen() vs isHatchOpen() by this same prefix.
-			String partNameLower = part.part().toLowerCase(java.util.Locale.ROOT);
-			boolean isCanopyPart = partNameLower.startsWith("$canopy");
+			// regionMatches(ignoreCase=true) instead of toLowerCase()-then-startsWith(): this runs EVERY TICK per toggle part (and on both sides), and the old form allocated a fresh lowercased string per part per tick purely for one prefix check.
+			boolean isCanopyPart = part.part().regionMatches(true, 0, "$canopy", 0, "$canopy".length());
 			if (this.tudursvehiclemod$isDestroyed() && !isCanopyPart) {
 				this.togglePartProgress.put(part.part(), previous);
 				continue;
@@ -2783,7 +2786,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 			float speedMultiplier;
 			if (isCanopyPart) {
 				speedMultiplier = 0.1f;
-			} else if (partNameLower.startsWith("$hatch")) {
+			} else if (part.part().regionMatches(true, 0, "$hatch", 0, "$hatch".length())) {
 				speedMultiplier = 2.0f;
 			} else {
 				speedMultiplier = 1.0f;
@@ -4205,6 +4208,12 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 
 	/** Force-loads a 3x3 grid of chunks around this mothership's own current position for as long as it has at least one Carrier-launched aircraft still active (a linked entry in carrierLinkedAircraftBySeat whose own aircraft is still alive) - same grid-based approach already used for CAS/Carrier aircraft themselves (see entity.AircraftEntity's own casForcedChunks doc), for the exact same "single-chunk boundary/timing issue" robustness reasons. Released the instant no more active links remain. */
 	private java.util.Set<net.minecraft.world.level.ChunkPos> carrierMothershipForcedChunks = java.util.Set.of();
+	/** The ChunkPos key carrierMothershipForcedChunks' own 3x3 grid was last built around - the grid is only rebuilt (and only then does any ChunkPos/HashSet allocation happen at all) when the mothership actually crosses into a different chunk, instead of every tick for every carrier in the world. Integer.MIN_VALUE = never built. */
+	private int carrierMothershipGridCenterX = Integer.MIN_VALUE;
+	private int carrierMothershipGridCenterZ = Integer.MIN_VALUE;
+	/** ChunkForceTracker.Purpose for the grid above - a record (value equality, see ChunkForceTracker.Purpose's own doc), so one instance per vehicle is all request()/release() ever need; building a fresh one every tick was pure allocation. */
+	private final com.example.tudursvehiclemod.ChunkForceTracker.Purpose tudursvehiclemod$mothershipGridRequester =
+			new com.example.tudursvehiclemod.ChunkForceTracker.Purpose(this, "carrier_mothership_grid");
 
 	/** True while `entity` is still within RECENTLY_DISMOUNTED_GRACE_TICKS of having dismounted THIS specific vehicle - see recentlyDismountedExpiryTick's own doc for why this exists. Callers (currently only AircraftEntity/VtolEntity's own tudursvehiclemod$checkEntityCrashDamage()) should exclude a recently-dismounted entity from crash-damage candidacy the same way an actual current passenger already is. */
 	protected boolean tudursvehiclemod$isRecentlyDismounted(Entity entity) {
@@ -5693,6 +5702,15 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 				continue;
 			}
 			net.minecraft.world.level.block.state.BlockState state = world.getBlockState(immutablePos);
+			if (state.isAir()) {
+				// Air is neither LOGS nor LEAVES, so skipping it here is behavior-identical - it
+				// just keeps the TWO tag lookups below off the majority of the hitbox's own
+				// positions, which are almost always empty space. (The heavier "only scan when
+				// actually touching ground / reuse last tick's candidates" idea was deliberately
+				// NOT taken: a tank sitting still while a player places leaves UNDER it must still
+				// have them broken next tick, and any movement/ground-contact gate would miss that.)
+				continue;
+			}
 			if (state.is(net.minecraft.tags.BlockTags.LOGS)) {
 				// tudursvehiclemod$tryFellTree()
 				// itself now always fully resolves any tree it doesn't
@@ -7914,7 +7932,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 	}
 
 
-	/** Keeping any launched aircraft's own chunk loaded even when the mothership itself has fallen out of any player's own loaded range - see carrierMothershipForcedChunks's own doc. */
+	/** Keeping any launched aircraft's own chunk loaded even when the mothership itself has fallen out of any player's own loaded range - see carrierMothershipForcedChunks's own doc. Runs every tick for every carrier with any link history; the stream+flatMap+toList, the fresh ChunkForceTracker.Purpose and the 3x3 ChunkPos/HashSet rebuild it used to allocate EVERY tick are gone - see carrierMothershipGridCenterX's and tudursvehiclemod$mothershipGridRequester's own docs for what replaced them. */
 	private void tudursvehiclemod$updateCarrierMothershipForcedChunks() {
 		if (this.carrierLinkedAircraftBySeat.isEmpty() && this.carrierMothershipForcedChunks.isEmpty()) {
 			return;
@@ -7923,39 +7941,56 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 			return;
 		}
 		boolean hasActiveLink = false;
-		for (java.util.UUID aircraftUuid : this.carrierLinkedAircraftBySeat.values().stream().flatMap(java.util.List::stream).toList()) {
-			Entity linkedAircraft = serverWorld.getEntity(aircraftUuid);
-			if (linkedAircraft != null && !linkedAircraft.isRemoved()) {
-				hasActiveLink = true;
+		// Plain nested loops instead of the old stream().flatMap().toList(): that allocated a
+		// stream pipeline plus a whole flattened list of every linked UUID, every tick, purely
+		// to answer "is ANY of them still alive" - which this breaks out of on the first hit.
+		for (java.util.List<java.util.UUID> seatLinks : this.carrierLinkedAircraftBySeat.values()) {
+			for (java.util.UUID aircraftUuid : seatLinks) {
+				Entity linkedAircraft = serverWorld.getEntity(aircraftUuid);
+				if (linkedAircraft != null && !linkedAircraft.isRemoved()) {
+					hasActiveLink = true;
+					break;
+				}
+			}
+			if (hasActiveLink) {
 				break;
 			}
 		}
 		// Its own requester: an aircraft that is a Carrier aircraft AND carries Carriers of its own forces its CAS/Carrier grid as "this" too (AircraftEntity), and the releaseAll() below used to drop that grid along with this one.
-		Object mothershipGridRequester = new com.example.tudursvehiclemod.ChunkForceTracker.Purpose(this, "carrier_mothership_grid");
 		if (!hasActiveLink) {
-			com.example.tudursvehiclemod.ChunkForceTracker.releaseAll(serverWorld, mothershipGridRequester);
+			com.example.tudursvehiclemod.ChunkForceTracker.releaseAll(serverWorld, this.tudursvehiclemod$mothershipGridRequester);
 			this.carrierMothershipForcedChunks = java.util.Set.of();
+			this.carrierMothershipGridCenterX = Integer.MIN_VALUE;
+			this.carrierMothershipGridCenterZ = Integer.MIN_VALUE;
 			return;
 		}
-		net.minecraft.world.level.ChunkPos centerChunk = new net.minecraft.world.level.ChunkPos(this.blockPosition());
-		java.util.Set<net.minecraft.world.level.ChunkPos> newGrid = new java.util.HashSet<>();
-		for (int dx = -1; dx <= 1; dx++) {
-			for (int dz = -1; dz <= 1; dz++) {
-				newGrid.add(new net.minecraft.world.level.ChunkPos(centerChunk.x + dx, centerChunk.z + dz));
+		// Only rebuilt when the mothership actually crosses into a different chunk (or the set
+		// was just cleared above) - a stationary carrier's 3x3 grid is the same 9 ChunkPos every
+		// tick, and rebuilding it only to compare equal was the whole per-tick allocation.
+		int centerChunkX = net.minecraft.util.Mth.floor(this.getX()) >> 4;
+		int centerChunkZ = net.minecraft.util.Mth.floor(this.getZ()) >> 4;
+		if (this.carrierMothershipForcedChunks.isEmpty()
+				|| centerChunkX != this.carrierMothershipGridCenterX || centerChunkZ != this.carrierMothershipGridCenterZ) {
+			net.minecraft.world.level.ChunkPos centerChunk = new net.minecraft.world.level.ChunkPos(centerChunkX, centerChunkZ);
+			java.util.Set<net.minecraft.world.level.ChunkPos> newGrid = new java.util.HashSet<>();
+			for (int dx = -1; dx <= 1; dx++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					newGrid.add(new net.minecraft.world.level.ChunkPos(centerChunk.x + dx, centerChunk.z + dz));
+				}
 			}
-		}
-		if (!newGrid.equals(this.carrierMothershipForcedChunks)) {
 			for (net.minecraft.world.level.ChunkPos chunk : this.carrierMothershipForcedChunks) {
 				if (!newGrid.contains(chunk)) {
-					com.example.tudursvehiclemod.ChunkForceTracker.release(serverWorld, chunk, mothershipGridRequester);
+					com.example.tudursvehiclemod.ChunkForceTracker.release(serverWorld, chunk, this.tudursvehiclemod$mothershipGridRequester);
 				}
 			}
 			for (net.minecraft.world.level.ChunkPos chunk : newGrid) {
 				if (!this.carrierMothershipForcedChunks.contains(chunk)) {
-					com.example.tudursvehiclemod.ChunkForceTracker.request(serverWorld, chunk, mothershipGridRequester);
+					com.example.tudursvehiclemod.ChunkForceTracker.request(serverWorld, chunk, this.tudursvehiclemod$mothershipGridRequester);
 				}
 			}
 			this.carrierMothershipForcedChunks = newGrid;
+			this.carrierMothershipGridCenterX = centerChunkX;
+			this.carrierMothershipGridCenterZ = centerChunkZ;
 		}
 	}
 
@@ -8907,14 +8942,20 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 
 	/**
 	 * While this vehicle's lock mode is on and a CARRIER weapon is selected, highlights whatever a launch would be sent after - the same highlight the airborne lead's own lock mode and the missile lock-on preview use, so the player sees the target the same way in every case. Switched off the moment the mode is turned off, the weapon deselected, or the crosshair moves on. A no-op (one comparison) for a vehicle that is not in that state, which is every vehicle most of the time.
+	 *
+	 * <p>The scan itself runs at most every OTHER tick while in that state: tudursvehiclemod$findCarrierLaunchTarget() is a full crosshair raycast, and this runs for every carrier/CAS/midget/guided-torpedo vehicle every tick even when nothing is moving. Halving it costs at most one tick (50ms) of highlight latency - imperceptible on a target highlight - while the switch-OFF path below still runs every tick, so dropping out of the state clears the highlight immediately rather than up to a tick late.
 	 */
 	private void tudursvehiclemod$updateCarrierLaunchTargetPreview() {
 		if (!(this.level() instanceof net.minecraft.server.level.ServerLevel serverWorld)) {
 			return;
 		}
-		Entity candidate = null;
 		int selectedIndex = this.tudursvehiclemod$getSelectedWeaponIndex();
-		if (this.tudursvehiclemod$isLockDesignatedLaunch(selectedIndex)) {
+		boolean lockDesignated = this.tudursvehiclemod$isLockDesignatedLaunch(selectedIndex);
+		if (lockDesignated && (this.tickCount & 1) != 0) {
+			return; // throttled off this tick - the previous tick's highlight is still showing, see the method doc
+		}
+		Entity candidate = null;
+		if (lockDesignated) {
 			WeaponDefinition weapon = this.getDefinition().weapons().get(selectedIndex);
 			Entity shooterEntity = this.tudursvehiclemod$resolveWeaponTrackingOccupant(weapon.seatIndex(), weapon.pilotUsable());
 			if (shooterEntity instanceof net.minecraft.server.level.ServerPlayer shooter) {
@@ -8998,6 +9039,18 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		return values;
 	}
 
+	/** Parses a UUID read back from an entity's own saved data (or an empty "not set" string) into a UUID or null - NEVER throws. A raw UUID.fromString() here let one corrupt/hand-edited NBT value (or a string from an older/other format) throw an IllegalArgumentException straight out of the entity's own load, taking the whole entity - and with it whatever the chunk was loading - down with it. Shared by every restore-from-NBT UUID read (SubmarineEntity's midget state, AircraftEntity's carrier state), matching the same skip-malformed-entries convention the seat-assignment decoder above already uses. */
+	protected static java.util.UUID tudursvehiclemod$parseUuidOrNull(String raw) {
+		if (raw == null || raw.isEmpty()) {
+			return null;
+		}
+		try {
+			return java.util.UUID.fromString(raw);
+		} catch (IllegalArgumentException e) {
+			return null;
+		}
+	}
+
 	/** Public wrapper for CustomWeaponBehavior's own default resolveLockTarget() to reuse - see that
 	 * interface's own doc. */
 	public net.minecraft.world.entity.Entity tudursvehiclemod$findLockOnTargetShared(net.minecraft.server.level.ServerPlayer shooter, WeaponDefinition weapon) {
@@ -9011,14 +9064,28 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		// tudursvehiclemod$classifyTargetPosition(). See WeaponTargeting.findLockOnTarget()'s own doc.
 		return WeaponTargeting.findLockOnTarget(this.level(), shooter, weapon.weaponType(), weapon.lockRange(),
 				e -> e == this || e == shooter.getVehicle(),
-				e -> WeaponTargeting.TargetPosition.valueOf(this.tudursvehiclemod$classifyTargetPosition(e).name()));
+				e -> tudursvehiclemod$toSharedTargetPosition(this.tudursvehiclemod$classifyTargetPosition(e)));
+	}
+
+	/** Maps this class's own (protected, overridable) TargetPosition onto WeaponTargeting's own identical enum by explicit switch rather than valueOf(name()) - a string round-trip per candidate for zero benefit, and one that throws a raw IllegalArgumentException the moment someone adds a fourth value to only one of the two enums. */
+	private static WeaponTargeting.TargetPosition tudursvehiclemod$toSharedTargetPosition(TargetPosition position) {
+		return switch (position) {
+			case AIRBORNE -> WeaponTargeting.TargetPosition.AIRBORNE;
+			case SURFACE -> WeaponTargeting.TargetPosition.SURFACE;
+			case SUBMERGED -> WeaponTargeting.TargetPosition.SUBMERGED;
+		};
 	}
 
 	/** Per Readme_Weapon.txt's own AAMissile/ATMissile doc, and a direct request to also distinguish a SUBMERGED target as its own third category (excluded from both AA_MISSILE and AT_MISSILE, reserved for WeaponType.ASWeapon): AIRBORNE (in open air, not resting on solid ground/floating and not in/on water), SURFACE (on the ground, or touching/floating on TOP of water without being submerged), or SUBMERGED (actually underwater - see Entity's own isSubmergedInWater(), true once the eye position itself is below the water surface). Airborne classification deliberately NOT based purely on Entity's own isOnGround() flag - this project's own documentation already establishes that flag as unreliable specifically on this mod's own entity-based runway tiles (a vehicle resting there could misreport it), so it also requires a meaningful measured altitude (raycast straight down to the nearest solid block, same approach client.hud.HudVariables' own altitudeAboveGround() already uses for the HUD's own "altitude" variable) above AIRBORNE_TARGET_MIN_ALTITUDE before treating something as genuinely airborne rather than merely momentarily not touching ground (a brief hop, or a physics engine quirk). */
 	protected enum TargetPosition { AIRBORNE, SURFACE, SUBMERGED }
 
 	protected TargetPosition tudursvehiclemod$classifyTargetPosition(Entity candidate) {
-		return TargetPosition.valueOf(WeaponTargeting.classifyTargetPosition(candidate).name());
+		// Explicit switch mapping, not valueOf(name()) - see tudursvehiclemod$toSharedTargetPosition()'s own doc.
+		return switch (WeaponTargeting.classifyTargetPosition(candidate)) {
+			case AIRBORNE -> TargetPosition.AIRBORNE;
+			case SURFACE -> TargetPosition.SURFACE;
+			case SUBMERGED -> TargetPosition.SUBMERGED;
+		};
 	}
 
 	private void tudursvehiclemod$ensureWeaponAmmoArraysSized(VehicleDefinition def) {

@@ -359,15 +359,30 @@ public final class HudVariables {
 		};
 	}
 
-	/** Distance straight down to the first solid block, matching this variable's own documented meaning ("機体から下方向のブロックまでの距離"). */
+	/** The last ground-altitude worked out, and for which tick/vehicle - same once-per-tick caching pattern as the mortar distance above: build() runs on every rendered frame, and the 256-block clip below is far too expensive to redo per frame for a value that only changes from tick to tick anyway. */
+	private static long altitudeCachedTick = Long.MIN_VALUE;
+	private static int altitudeCachedVehicleId;
+	private static double altitudeCachedValue;
+
+	/** Distance straight down to the first solid block, matching this variable's own documented meaning ("機体から下方向のブロックまでの距離"). Computed at most once per game tick per vehicle - see altitudeCachedTick's own doc. */
 	private static double altitudeAboveGround(AbstractVehicleEntity vehicle) {
+		long tick = vehicle.level() != null ? vehicle.level().getGameTime() : Long.MIN_VALUE + 1;
+		if (tick == altitudeCachedTick && vehicle.getId() == altitudeCachedVehicleId) {
+			return altitudeCachedValue;
+		}
 		Vec3 start = vehicle.position();
 		Vec3 end = start.add(0, -256, 0);
 		HitResult hit = vehicle.level().clip(new ClipContext(start, end,
 				ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, vehicle));
+		double value;
 		if (hit instanceof BlockHitResult blockHit && hit.getType() == HitResult.Type.BLOCK) {
-			return Math.max(0.0, start.y - blockHit.getLocation().y);
+			value = Math.max(0.0, start.y - blockHit.getLocation().y);
+		} else {
+			value = 256.0;
 		}
-		return 256.0;
+		altitudeCachedTick = tick;
+		altitudeCachedVehicleId = vehicle.getId();
+		altitudeCachedValue = value;
+		return value;
 	}
 }

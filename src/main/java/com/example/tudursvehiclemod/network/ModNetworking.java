@@ -19,6 +19,12 @@ import java.util.Optional;
 
 public class ModNetworking {
 
+	/** Base tolerance (blocks): how far the client-reported rider position in PassengerPositionSyncPayload may be from the PLAYER's OWN server-side position (where the server last placed this rider) before the packet is ignored outright. Without any check, any modified client could stay mounted and send arbitrary coordinates (unloaded terrain, protected regions, ...) and be teleported there every tick - the check used to be "is the player riding something at all", which says nothing about whether the coordinates are anywhere near that something. Deliberately measured against the player's own position, NOT the vehicle's origin: seats on large ships legitimately sit dozens of blocks from the vehicle's own origin (a 200-block capital ship's bridge is far past any origin-centred limit), so an origin-centred check would reject every honest packet from exactly the vehicles this sync exists for. */
+	private static final double PASSENGER_POSITION_SYNC_MAX_DEVIATION = 32.0;
+
+	/** Extra tolerance (blocks), per block/tick of the vehicle's own speed, added on top of PASSENGER_POSITION_SYNC_MAX_DEVIATION: the client's own view of a moving vehicle legitimately leads/lags the server's authoritative one by however long the network round trip is, and a jet at 100+ blocks/s (5+ blocks/tick) covers real ground inside that window - the faster the vehicle, the wider this must be. 4x the per-tick speed keeps even very fast vehicles far inside the limit while a teleport cheat's coordinates remain orders of magnitude past it. */
+	private static final double PASSENGER_POSITION_SYNC_SPEED_MARGIN = 4.0;
+
 	public static void register() {
 		PayloadTypeRegistry.playC2S().register(FireWeaponPayload.ID, FireWeaponPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(SelectWeaponPayload.ID, SelectWeaponPayload.CODEC);
@@ -585,7 +591,15 @@ public class ModNetworking {
 
 		ServerPlayNetworking.registerGlobalReceiver(VtolModeTogglePayload.ID, (payload, context) ->
 				context.server().execute(() -> {
-					if (context.player().getVehicle() instanceof com.example.tudursvehiclemod.entity.VtolEntity vtol) {
+					// getEffectiveVehicle, not plain getVehicle() - routed the same way as every
+					// other input receiver in this file, for consistency: it resolves the real
+					// mount plus the remote-control station mapping (see AbstractVehicleEntity's
+					// own tudursvehiclemod$getEffectiveVehicle() doc). A player sending this is
+					// seated in the vehicle anyway (remote control seats them in the drone's own
+					// seat), so this changes nothing in practice - it just keeps every input
+					// receiver spelling the vehicle resolution out the same way.
+					if (com.example.tudursvehiclemod.entity.AbstractVehicleEntity.tudursvehiclemod$getEffectiveVehicle(context.player())
+							 instanceof com.example.tudursvehiclemod.entity.VtolEntity vtol) {
 						vtol.tudursvehiclemod$tryToggleVtolMode();
 					}
 				}));
@@ -598,11 +612,18 @@ public class ModNetworking {
 					}
 				}));
 
-		// Applies the client's own correctly-tracked position directly, bypassing vanilla's own apparently-unreliable-for-slow-vehicles passenger-position-sync entirely. Only ever applied while the player is actually confirmed riding a real AbstractVehicleEntity server-side - never trusts this payload's own coordinates otherwise, so a stale/late packet arriving after dismounting (or any other mismatch) can't move the player anywhere unexpected.
+		// Applies the client's own correctly-tracked position directly, bypassing vanilla's own apparently-unreliable-for-slow-vehicles passenger-position-sync entirely. Only ever applied while the player is actually confirmed riding a real AbstractVehicleEntity server-side - never trusts this payload's own coordinates otherwise, so a stale/late packet arriving after dismounting (or any other mismatch) can't move the player anywhere unexpected. The coordinates themselves are additionally checked against the PLAYER's OWN server-side position (where the server placed this rider), with a speed-scaled allowance on top: without that, any client that stays mounted could send arbitrary coordinates every tick and be teleported anywhere on the map, since this packet runs before any of the vehicle's own movement code gets a say. See PASSENGER_POSITION_SYNC_MAX_DEVIATION's and PASSENGER_POSITION_SYNC_SPEED_MARGIN's own docs for why the player's position (not the vehicle's origin) is the right reference, and how the tolerance is chosen.
 		ServerPlayNetworking.registerGlobalReceiver(com.example.tudursvehiclemod.network.PassengerPositionSyncPayload.ID, (payload, context) ->
 				context.server().execute(() -> {
-					if (context.player().getVehicle() instanceof com.example.tudursvehiclemod.entity.AbstractVehicleEntity) {
-						context.player().setPos(payload.x(), payload.y(), payload.z());
+					net.minecraft.server.level.ServerPlayer player = context.player();
+					if (player.getVehicle() instanceof com.example.tudursvehiclemod.entity.AbstractVehicleEntity vehicle) {
+						double tolerance = PASSENGER_POSITION_SYNC_MAX_DEVIATION
+								+ PASSENGER_POSITION_SYNC_SPEED_MARGIN * vehicle.getDeltaMovement().length();
+						if (player.position().distanceToSqr(payload.x(), payload.y(), payload.z())
+								> tolerance * tolerance) {
+							return;
+						}
+						player.setPos(payload.x(), payload.y(), payload.z());
 					}
 				}));
 
@@ -778,7 +799,13 @@ public class ModNetworking {
 					// tudursvehiclemod$usesAircraftStyleOrientation() doc
 					// for why this used to only ever check AircraftEntity
 					// alone.
-					var vehicle = context.player().getVehicle();
+					// getEffectiveVehicle, not plain getVehicle(): the same resolution every other
+					// input receiver in this file uses (real mount, plus the remote-control station
+					// mapping - see AbstractVehicleEntity's own tudursvehiclemod$getEffectiveVehicle()
+					// doc). A player sending orientation input is seated in the craft anyway (remote
+					// control seats them in the drone's own seat), so this is a consistency/robustness
+					// choice rather than a fix for dropped input in any observed case.
+					var vehicle = com.example.tudursvehiclemod.entity.AbstractVehicleEntity.tudursvehiclemod$getEffectiveVehicle(context.player());
 					if (vehicle instanceof com.example.tudursvehiclemod.entity.AircraftEntity aircraft) {
 						aircraft.pendingYawInput += payload.yawDelta();
 						aircraft.pendingPitchInput += payload.pitchDelta();
@@ -881,9 +908,14 @@ public class ModNetworking {
 		// Snapped to the nearest cardinal direction (multiple of 90 degrees) rather than the player's exact, arbitrary look angle.
 		float spawnYaw = Math.round(player.getYRot() / 90f) * 90f;
 		entity.snapTo(spawnPos.x, spawnPos.y, spawnPos.z, spawnYaw, 0);
-		world.addFreshEntity(entity);
-
-		TieredVehicleSpawnerItem.consumeOne(player, hand);
+		// Only consume the spawner item once the entity actually made it into the world:
+		// addFreshEntity() returns false when the spawn was refused (spawn caps, collision,
+		// a cancelled event, ...) and consuming unconditionally would silently eat the item
+		// with nothing to show for it - and a packet-spamming client could burn through a
+		// whole stack that way.
+		if (world.addFreshEntity(entity)) {
+			TieredVehicleSpawnerItem.consumeOne(player, hand);
+		}
 	}
 
 	/** How far from a block's centre a player may be for a packet that changes that block (Drone Center/Station settings) to be accepted. These screens are only ever opened by using the block, so a request from further away than this comes from a modified client - without the check, any loaded block anywhere could be reconfigured. Generous on purpose (a player may step back while the screen is open). */

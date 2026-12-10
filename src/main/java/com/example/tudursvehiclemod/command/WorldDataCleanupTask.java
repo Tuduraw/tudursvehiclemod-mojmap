@@ -145,9 +145,13 @@ public final class WorldDataCleanupTask {
 			if (fresh instanceof AbstractVehicleEntity freshVehicle && definitionId != null) {
 				freshVehicle.setVehicleDefinitionId(definitionId);
 			}
-			vehicle.discard();
-			this.world.addFreshEntity(fresh);
-			this.vehiclesHandled++;
+			// Spawn FIRST, discard the old one only once the replacement is actually in the world:
+			// discarding before addFreshEntity() meant a refused spawn (spawn caps, a cancelled
+			// event, ...) silently DELETED the vehicle instead of leaving it untouched.
+			if (this.world.addFreshEntity(fresh)) {
+				vehicle.discard();
+				this.vehiclesHandled++;
+			}
 		}
 	}
 

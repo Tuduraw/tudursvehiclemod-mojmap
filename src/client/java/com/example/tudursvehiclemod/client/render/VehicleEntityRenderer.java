@@ -887,40 +887,6 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 		return placements;
 	}
 
-	/** Computes each triangle's own face normal for geometry that is built fresh every frame, and so cannot be packed ahead of time (the wake bands are the only such caller - see renderTriangles()'s own List overload).
-	 *
-	 * Model geometry does NOT come through here at all any more. Each ObjModel.Triangles now carries its own normals, computed once when it is packed, which replaced the static IdentityHashMap that used to cache them globally - see ObjModel.Triangles' own doc. That removal is deliberate: a static map keyed on per-frame geometry is exactly the shape of leak this codebase has hit before, and the shape it can no longer take now that nothing retains normals beyond the geometry they belong to.
-	 *
-	 * WHY A COMPUTED FACE NORMAL RATHER THAN EACH VERTEX'S OWN AUTHORED ONE (per an earlier direct report of one side of double-sided translucent faces appearing incorrectly shaded/dark): a wrong or inconsistent "vn" on a model's own back-facing copy of a surface - a common authoring mistake for geometry drawn double-sided to fake two-sided rendering under a culling layer - would otherwise shade as if lit from behind, regardless of which way the triangle actually faces on screen. A normal derived from the triangle's own three positions is always consistent with its own winding, so that cannot happen. */
-	private static float[] tudursvehiclemod$computeFaceNormals(List<ObjModel.Vertex> tris) {
-		int triangleCount = tris.size() / 3;
-		float[] normals = new float[triangleCount * 3];
-		for (int t = 0; t < triangleCount; t++) {
-			int i = t * 3;
-			// Written STRAIGHT into the output array rather than through a method returning its own float[3]. This runs over every triangle of every wake band on every frame - a large vessel's trail is hundreds of tiles at eighteen vertices each - so the old form allocated a short-lived three-float array per triangle per frame purely to copy it out again. That is the same needless per-frame allocation already removed from the model path (see ObjModel.Triangles' own doc); this is the last place it survived.
-			ObjModel.Vertex a = tris.get(i);
-			ObjModel.Vertex b = tris.get(i + 1);
-			ObjModel.Vertex c = tris.get(i + 2);
-			float ux = b.x() - a.x(), uy = b.y() - a.y(), uz = b.z() - a.z();
-			float vx = c.x() - a.x(), vy = c.y() - a.y(), vz = c.z() - a.z();
-			float nx = uy * vz - uz * vy;
-			float ny = uz * vx - ux * vz;
-			float nz = ux * vy - uy * vx;
-			float length = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
-			if (length < 1.0e-6f) {
-				// Degenerate triangle - falls back to the first vertex's own authored normal, exactly as before.
-				normals[t * 3] = a.nx();
-				normals[t * 3 + 1] = a.ny();
-				normals[t * 3 + 2] = a.nz();
-			} else {
-				normals[t * 3] = nx / length;
-				normals[t * 3 + 1] = ny / length;
-				normals[t * 3 + 2] = nz / length;
-			}
-		}
-		return normals;
-	}
-
 	/** Size of a single wake tile (blocks). See IMPLEMENTATION_NOTES.md "Wake Trail" section for design history. */
 	private static final float WAKE_BOW_TILE_SIZE = 1.0f;
 	private static final float WAKE_STERN_TILE_SIZE = 1.6f;
@@ -981,7 +947,20 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 		if (history.isEmpty()) {
 			return;
 		}
-		List<ObjModel.Vertex> tris = new java.util.ArrayList<>();
+		// Flat-array geometry, written straight into ObjModel.Triangles' own layout - NOT a List of
+		// Vertex objects: this method is the last remaining per-frame Vertex allocator in the whole
+		// renderer (12-36 Vertex objects per tile, every tile, every frame - the exact access pattern
+		// ObjModel.Triangles' own doc exists to eliminate for model geometry). Faces are capped at 8
+		// per tile (a young bow mound; every other tile is 4), so the buffers are sized exactly and
+		// allocated once per CALL, fresh per call on purpose: the draw command submitted at the end
+		// runs later in the frame than this call, so a buffer shared between vehicles would be
+		// overwritten under an earlier one's still-queued command (see Triangles.ofRaw()'s own doc).
+		boolean quadPipeline = !DitherCutoutLayers.EXPERIMENTAL_TRIANGLES;
+		int verticesPerFace = quadPipeline ? 4 : 3;
+		float[] data = new float[history.size() * 8 * verticesPerFace * ObjModel.Triangles.FLOATS_PER_VERTEX];
+		float[] faceNormals = new float[history.size() * 8 * 3];
+		// [0] = next free float in data(), [1] = faces written so far.
+		int[] cursor = new int[2];
 		float halfSize = tileSize * 0.5f;
 		// Four scratch arrays allocated ONCE per call to this method, reused across every tile in the loop below - replacing what used to be up to four freshly allocated double[] per tile per frame. Safe to share this way because each is fully consumed immediately after the rotate call that fills it, before the next one runs.
 		double[] perpScratch = new double[2];
@@ -1100,20 +1079,20 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 				// Each face submitted BOTH ways (corner/apex swapped, reversing the winding) so the
 				// mound is visible from any angle - from directly below (a submarine looking up
 				// through the surface), not just from above/outside.
-				tudursvehiclemod$addMoundFace(tris, mx0, tileY, mz0, apexX, apexY, apexZ, mbx, tileY, mbz);
-				tudursvehiclemod$addMoundFace(tris, mbx, tileY, mbz, apexX, apexY, apexZ, mx0, tileY, mz0);
-				tudursvehiclemod$addMoundFace(tris, mbx, tileY, mbz, apexX, apexY, apexZ, mcx, tileY, mcz);
-				tudursvehiclemod$addMoundFace(tris, mcx, tileY, mcz, apexX, apexY, apexZ, mbx, tileY, mbz);
-				tudursvehiclemod$addMoundFace(tris, mcx, tileY, mcz, apexX, apexY, apexZ, mdx, tileY, mdz);
-				tudursvehiclemod$addMoundFace(tris, mdx, tileY, mdz, apexX, apexY, apexZ, mcx, tileY, mcz);
-				tudursvehiclemod$addMoundFace(tris, mdx, tileY, mdz, apexX, apexY, apexZ, mx0, tileY, mz0);
-				tudursvehiclemod$addMoundFace(tris, mx0, tileY, mz0, apexX, apexY, apexZ, mdx, tileY, mdz);
+				tudursvehiclemod$addMoundFaceFlat(data, faceNormals, cursor, verticesPerFace, mx0, tileY, mz0, apexX, apexY, apexZ, mbx, tileY, mbz);
+				tudursvehiclemod$addMoundFaceFlat(data, faceNormals, cursor, verticesPerFace, mbx, tileY, mbz, apexX, apexY, apexZ, mx0, tileY, mz0);
+				tudursvehiclemod$addMoundFaceFlat(data, faceNormals, cursor, verticesPerFace, mbx, tileY, mbz, apexX, apexY, apexZ, mcx, tileY, mcz);
+				tudursvehiclemod$addMoundFaceFlat(data, faceNormals, cursor, verticesPerFace, mcx, tileY, mcz, apexX, apexY, apexZ, mbx, tileY, mbz);
+				tudursvehiclemod$addMoundFaceFlat(data, faceNormals, cursor, verticesPerFace, mcx, tileY, mcz, apexX, apexY, apexZ, mdx, tileY, mdz);
+				tudursvehiclemod$addMoundFaceFlat(data, faceNormals, cursor, verticesPerFace, mdx, tileY, mdz, apexX, apexY, apexZ, mcx, tileY, mcz);
+				tudursvehiclemod$addMoundFaceFlat(data, faceNormals, cursor, verticesPerFace, mdx, tileY, mdz, apexX, apexY, apexZ, mx0, tileY, mz0);
+				tudursvehiclemod$addMoundFaceFlat(data, faceNormals, cursor, verticesPerFace, mx0, tileY, mz0, apexX, apexY, apexZ, mdx, tileY, mdz);
 			} else {
 				// The vertex WINDING ORDER, not any per-vertex normal value, is what a GPU's own
 				// face-culling test actually uses - a normal is shading data for the fragment shader,
 				// completely separate from culling. The order (a,b,c / a,c,d) produces a
 				// downward-facing triangle under the same cross-product convention
-				// tudursvehiclemod$addMoundFace() itself uses (verified: (0,-1,0)), which is back-facing
+				// tudursvehiclemod$addMoundFaceFlat() itself uses (verified: (0,-1,0)), which is back-facing
 				// as viewed from above and gets discarded by this pipeline's own culling (see
 				// DitherCutoutLayers' own doc) before texture/tint alpha even matters - independent of
 				// whatever normal was declared. The reversed order (a,c,b / a,d,c) is front-facing from
@@ -1125,26 +1104,28 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 				// geometry this way is a per-draw, render-state-free way to guarantee visibility from any
 				// angle, without touching this pipeline's own shared cull setting (which the vehicle
 				// body's own geometry, sharing the same pipeline object, still needs left alone).
-				tris.add(new ObjModel.Vertex(ax, tileY, az, 0f, 0f, 0f, 1f, 0f));
-				tris.add(new ObjModel.Vertex(cx, tileY, cz, 1f, 1f, 0f, 1f, 0f));
-				tris.add(new ObjModel.Vertex(bx, tileY, bz, 1f, 0f, 0f, 1f, 0f));
-				tris.add(new ObjModel.Vertex(ax, tileY, az, 0f, 0f, 0f, 1f, 0f));
-				tris.add(new ObjModel.Vertex(dx, tileY, dz, 0f, 1f, 0f, 1f, 0f));
-				tris.add(new ObjModel.Vertex(cx, tileY, cz, 1f, 1f, 0f, 1f, 0f));
-				tris.add(new ObjModel.Vertex(ax, tileY, az, 0f, 0f, 0f, -1f, 0f));
-				tris.add(new ObjModel.Vertex(bx, tileY, bz, 1f, 0f, 0f, -1f, 0f));
-				tris.add(new ObjModel.Vertex(cx, tileY, cz, 1f, 1f, 0f, -1f, 0f));
-				tris.add(new ObjModel.Vertex(ax, tileY, az, 0f, 0f, 0f, -1f, 0f));
-				tris.add(new ObjModel.Vertex(cx, tileY, cz, 1f, 1f, 0f, -1f, 0f));
-				tris.add(new ObjModel.Vertex(dx, tileY, dz, 0f, 1f, 0f, -1f, 0f));
+				// Same vertex order/UVs/normal as the List-of-Vertex form this replaced, face for face.
+				tudursvehiclemod$addWakeFaceFlat(data, faceNormals, cursor, verticesPerFace,
+						ax, tileY, az, 0f, 0f, cx, tileY, cz, 1f, 1f, bx, tileY, bz, 1f, 0f, 0f, 1f, 0f);
+				tudursvehiclemod$addWakeFaceFlat(data, faceNormals, cursor, verticesPerFace,
+						ax, tileY, az, 0f, 0f, dx, tileY, dz, 0f, 1f, cx, tileY, cz, 1f, 1f, 0f, 1f, 0f);
+				tudursvehiclemod$addWakeFaceFlat(data, faceNormals, cursor, verticesPerFace,
+						ax, tileY, az, 0f, 0f, bx, tileY, bz, 1f, 0f, cx, tileY, cz, 1f, 1f, 0f, -1f, 0f);
+				tudursvehiclemod$addWakeFaceFlat(data, faceNormals, cursor, verticesPerFace,
+						ax, tileY, az, 0f, 0f, cx, tileY, cz, 1f, 1f, dx, tileY, dz, 0f, 1f, 0f, -1f, 0f);
 			}
 		}
-		if (tris.isEmpty()) {
+		if (cursor[1] == 0) {
 			return;
 		}
 		int tintColor = (WAKE_TILE_ALPHA << 24) | 0xFFFFFF;
-		// This list is rebuilt from scratch on every single frame, which is exactly the geometry the List overload of renderTriangles() exists for - it computes normals on the spot and retains nothing past the frame. There is no longer any global normal cache for per-frame geometry to leak into at all (see ObjModel.Triangles' own doc), which is what previously pinned the heap at its ceiling by permanently retaining every band of every frame.
-		renderTriangles(queue, matrices, layer, tris, light, tintColor);
+		// Straight into the same flat submission path the model geometry uses - normals included,
+		// computed once per face right here. There is no longer any global normal cache for
+		// per-frame geometry to leak into at all (see ObjModel.Triangles' own doc), which is what
+		// previously pinned the heap at its ceiling by permanently retaining every band of every frame.
+		renderTriangles(queue, matrices, layer,
+				ObjModel.Triangles.ofRaw(data, cursor[0] / ObjModel.Triangles.FLOATS_PER_VERTEX, faceNormals, verticesPerFace),
+				light, tintColor);
 	}
 
 	/** List.copyOf() equivalent, except an EMPTY source returns the shared, immutable List.of() singleton rather than allocating a new (albeit tiny) list every single tick. The point isn't the saved allocation so much as making the no-wake case reliably drop whatever previous, potentially large snapshot this render state was still holding onto. */
@@ -1174,8 +1155,46 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 
 
 
-	/** Emits one triangular face (3 vertices, v0->v1->v2) with a face normal computed via cross product of its own two edges (v1-v0, v2-v0), normalized - unlike the flat wake tiles (a constant (0,1,0) normal is fine for something perfectly horizontal), a mound's own sloped sides each need their own actual normal for the lighting to look reasonably correct. Falls back to straight up if the three points are degenerate (a zero-length cross product - shouldn't happen for a mound with any actual height, but avoids a division by zero if height is ever exactly 0). */
-	private static void tudursvehiclemod$addMoundFace(List<ObjModel.Vertex> tris, float x0, float y0, float z0, float x1, float y1, float z1, float x2, float y2, float z2) {
+	/** Writes one triangle face straight into the flat wake buffers (see tudursvehiclemod$renderWakeTiles()'s own doc): the 3 vertices as x,y,z,u,v each, the face's own normal into faceNormals, and - on a QUADS pipeline - the third vertex repeated into the fourth slot, exactly the degenerate form ObjModel.Triangles.pack() itself produces for triangle faces and the pipeline requires. cursor is renderWakeTiles' own {dataIndex, faceCount} pair. */
+	private static void tudursvehiclemod$addWakeFaceFlat(float[] data, float[] faceNormals, int[] cursor, int verticesPerFace,
+			float x0, float y0, float z0, float u0, float v0,
+			float x1, float y1, float z1, float u1, float v1,
+			float x2, float y2, float z2, float u2, float v2,
+			float nx, float ny, float nz) {
+		int base = cursor[0];
+		data[base] = x0;
+		data[base + 1] = y0;
+		data[base + 2] = z0;
+		data[base + 3] = u0;
+		data[base + 4] = v0;
+		data[base + 5] = x1;
+		data[base + 6] = y1;
+		data[base + 7] = z1;
+		data[base + 8] = u1;
+		data[base + 9] = v1;
+		data[base + 10] = x2;
+		data[base + 11] = y2;
+		data[base + 12] = z2;
+		data[base + 13] = u2;
+		data[base + 14] = v2;
+		if (verticesPerFace == 4) {
+			data[base + 15] = x2;
+			data[base + 16] = y2;
+			data[base + 17] = z2;
+			data[base + 18] = u2;
+			data[base + 19] = v2;
+		}
+		int normalBase = cursor[1] * 3;
+		faceNormals[normalBase] = nx;
+		faceNormals[normalBase + 1] = ny;
+		faceNormals[normalBase + 2] = nz;
+		cursor[0] = base + verticesPerFace * ObjModel.Triangles.FLOATS_PER_VERTEX;
+		cursor[1]++;
+	}
+
+	/** One mound face: same winding/UV convention the List-of-Vertex tudursvehiclemod$addMoundFace() this replaces used (verified by hand to give an outward-and-upward-facing normal), with the face normal computed here via cross product of its own two edges (v1-v0, v2-v0), normalized - a mound's own sloped sides each need their own actual normal for the lighting to look reasonably correct, unlike the flat tiles' constant (0,1,0). Falls back to straight up if the three points are degenerate (a zero-length cross product - shouldn't happen for a mound with any actual height, but avoids a division by zero if height is ever exactly 0). */
+	private static void tudursvehiclemod$addMoundFaceFlat(float[] data, float[] faceNormals, int[] cursor, int verticesPerFace,
+			float x0, float y0, float z0, float x1, float y1, float z1, float x2, float y2, float z2) {
 		float ex1 = x1 - x0, ey1 = y1 - y0, ez1 = z1 - z0;
 		float ex2 = x2 - x0, ey2 = y2 - y0, ez2 = z2 - z0;
 		float nx = ey1 * ez2 - ez1 * ey2;
@@ -1191,9 +1210,8 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 			ny = 1f;
 			nz = 0f;
 		}
-		tris.add(new ObjModel.Vertex(x0, y0, z0, 0f, 0f, nx, ny, nz));
-		tris.add(new ObjModel.Vertex(x1, y1, z1, 0.5f, 1f, nx, ny, nz));
-		tris.add(new ObjModel.Vertex(x2, y2, z2, 1f, 0f, nx, ny, nz));
+		tudursvehiclemod$addWakeFaceFlat(data, faceNormals, cursor, verticesPerFace,
+				x0, y0, z0, 0f, 0f, x1, y1, z1, 0.5f, 1f, x2, y2, z2, 1f, 0f, nx, ny, nz);
 	}
 
 	/** How much a mound's own height (world-space blocks) grows per unit of referenceSpeed (blocks/tick) - see tudursvehiclemod$renderWakeTiles()'s own doc. Tripled from an earlier 2.0 alongside WAKE_BOW_MOUND_MAX_HEIGHT below (raising just this alone would only make a mound reach the SAME old ceiling sooner, not actually grow any taller at high speed - both need to scale together for the peak itself to triple). */
@@ -1277,49 +1295,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 		});
 	}
 
-	/** The per-frame-geometry path: the wake renderer builds brand new bands every frame, so this takes an ordinary Vertex list and computes its own normals on the spot.
-	 *
-	 * Model geometry deliberately does NOT come through here - it uses the ObjModel.Triangles overload above. This split also removed the old cacheFaceNormals flag entirely: that flag existed only to keep per-frame wake geometry out of a static IdentityHashMap of normals (which it had previously been leaking into, permanently retaining every band of every frame). With normals now owned by the packed geometry itself, no such global cache exists to leak into, so nothing here needs to opt out of anything. */
-	static void renderTriangles(SubmitNodeCollector queue, PoseStack matrices, RenderType layer,
-										 List<ObjModel.Vertex> tris, int light, int tintColor) {
-		if (tris.isEmpty()) {
-			return;
-		}
-		float[] faceNormals = tudursvehiclemod$computeFaceNormals(tris);
-		int colorA = (tintColor >> 24) & 0xFF;
-		int colorR = (tintColor >> 16) & 0xFF;
-		int colorG = (tintColor >> 8) & 0xFF;
-		int colorB = tintColor & 0xFF;
-		queue.submitCustomGeometry(matrices, layer, (matrixEntry, vertexConsumer) -> {
-			Matrix4f pose = matrixEntry.pose();
-
-			for (int i = 0; i + 2 < tris.size(); i += 3) {
-				int normalBase = (i / 3) * 3;
-				float nx = faceNormals[normalBase];
-				float ny = faceNormals[normalBase + 1];
-				float nz = faceNormals[normalBase + 2];
-
-				emitVertex(vertexConsumer, pose, matrixEntry, tris.get(i), light, colorR, colorG, colorB, colorA, nx, ny, nz);
-				emitVertex(vertexConsumer, pose, matrixEntry, tris.get(i + 1), light, colorR, colorG, colorB, colorA, nx, ny, nz);
-				emitVertex(vertexConsumer, pose, matrixEntry, tris.get(i + 2), light, colorR, colorG, colorB, colorA, nx, ny, nz);
-				// Same flag as the model path above - this shares the very same pipeline, so it must match whichever draw mode that pipeline was built with.
-				if (!DitherCutoutLayers.EXPERIMENTAL_TRIANGLES) {
-					emitVertex(vertexConsumer, pose, matrixEntry, tris.get(i + 2), light, colorR, colorG, colorB, colorA, nx, ny, nz);
-				}
-			}
-		});
-	}
-
-	private static void emitVertex(com.mojang.blaze3d.vertex.VertexConsumer vertexConsumer, Matrix4f pose,
-									PoseStack.Pose matrixEntry, ObjModel.Vertex v, int light,
-									int r, int g, int b, int a, float nx, float ny, float nz) {
-		vertexConsumer.addVertex(pose, v.x(), v.y(), v.z())
-				.setColor(r, g, b, a)
-				.setUv(v.u(), v.v())
-				.setOverlay(OverlayTexture.NO_OVERLAY)
-				.setLight(light)
-				.setNormal(matrixEntry, nx, ny, nz);
-	}
+	/** The per-frame-geometry path that used to live here (a List of ObjModel.Vertex overload of renderTriangles(), its own emitVertex() helper and tudursvehiclemod$computeFaceNormals()) has been REMOVED: its only caller, the wake tiles, now builds straight into ObjModel.Triangles' own flat layout with per-face normals computed as it writes (see tudursvehiclemod$renderWakeTiles()'s own doc), so per-frame geometry no longer needs a separate submission path at all - it goes through the very same flat one model geometry uses. */
 
 	/** Draws every currently-active search light beam as a translucent cone - a single apex at the light's own pivot, fading and widening out to endRadius at length, with colour interpolated from startColorArgb to endColorArgb along that same length. Drawn before this vehicle's own body rotation is applied (see render()'s own call site) - worldYaw/worldPitch in VehicleRenderState.LightBeam are already absolute world-space angles, not relative to the vehicle's own current facing. Positioned via matrices.translate(pivot only) rather than pivot+state.x/y/z: matrices at this point is already translated to this entity's own render origin (verified against tudursvehiclemod$renderWakeTiles(), which explicitly subtracts originX/Y/Z from world coordinates to land back in this same local frame) - pivotX/Y/Z is already entity-relative, so adding state.x/y/z on top would double-count the entity's own position.
 	 *
@@ -1546,7 +1522,9 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 				float blockZ = (float) (pos.getZ() - state.z);
 				if (!blockState.isAir()) {
 					// The block's own transform now lives on the stack handed to renderDamage() rather than on the shared outer one, which is what makes a single batched submission possible at all. Grown very slightly about the block's own centre so the overlay sits a hair outside the original surface rather than exactly coincident with it (which would z-fight).
-					PoseStack blockMatrices = new PoseStack();
+					// One reused static stack, not a new one per block - see BLOCK_OVERLAY_POSE's own doc. The push/pop pair around the transform guarantees the stack is back at identity by the time the loop moves on, even if renderBreakingTexture() itself left anything behind (it balances its own push/pop, but this keeps the invariant local and obvious).
+					PoseStack blockMatrices = BLOCK_OVERLAY_POSE;
+					blockMatrices.pushPose();
 					blockMatrices.translate(blockX, blockY, blockZ);
 					blockMatrices.translate(0.5, 0.5, 0.5);
 					blockMatrices.scale(BLOCK_OVERLAY_SCALE, BLOCK_OVERLAY_SCALE, BLOCK_OVERLAY_SCALE);
@@ -1554,6 +1532,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 					// Every vertex the block model emits is rewritten to the light's own colour and full brightness - see tudursvehiclemod$tintedConsumer()'s own doc.
 					blockRenderManager.renderBreakingTexture(blockState, pos, client.level, blockMatrices,
 							tudursvehiclemod$tintedConsumer(vertexConsumer, matrixEntry, r, g, b, a));
+					blockMatrices.popPose();
 				}
 				// renderFluid() is deliberately not used. Which coordinate convention it emits in was never established - two different assumptions produced "displaced" and "invisible" respectively - and a fluid surface is FLAT, so a quad IS its correct shape. Drawn directly in the frame the block-model branch has already demonstrated positions correctly.
 				if (!fluidState.isEmpty()) {
@@ -1580,6 +1559,9 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 
 	/** Per the diagnostic result narrowing the reported hang to the block-overlay path - see tudursvehiclemod$renderBlockOverlays()'s own doc: a per-frame ceiling on how many overlays are actually drawn, since each one costs a full blockRenderManager.renderDamage() (which regenerates that block's entire model). Deliberately set slightly above SearchLightIllumination's own SEARCH_LIGHT_MAX_TOTAL_OVERLAYS so that in normal operation this never actually engages - it exists purely so this expensive end can never be handed an unbounded list, whatever happens upstream. */
 	private static final int BLOCK_OVERLAY_MAX_DRAWN_PER_FRAME = 1500;
+
+	/** The ONE reused per-block PoseStack for the overlay loop above - at the drawn ceiling that was up to 1,500 fresh PoseStacks per FRAME purely to hold one block's translate/scale, on the render thread, every frame. A pool would never hold more than this same single object anyway (one block is taken, used, and put straight back before the next one starts), and rendering is single-threaded, so one plain static instance with the loop's own balanced pushPose()/popPose() around each block's transform is all this needs - no synchronisation, no allocation after the first. */
+	private static PoseStack BLOCK_OVERLAY_POSE = new PoseStack();
 
 	/** Wraps a VertexConsumer so every vertex a block model writes through it comes out in one fixed colour, at full brightness, sampling the beam's own ramp texture for its alpha - see tudursvehiclemod$renderBlockOverlays()'s own doc.
 	 *

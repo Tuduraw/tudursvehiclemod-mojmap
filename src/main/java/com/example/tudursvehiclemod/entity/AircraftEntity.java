@@ -1995,7 +1995,7 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 			this.droneWaypointIndex = view.getIntOr("DroneWaypointIndex", 0);
 			// Persisted the same way CAS's own state is, so a Carrier aircraft's mothership link/player-control state survives a world/chunk reload too.
 			String mothershipUuidString = view.getStringOr("CarrierMothershipUuid", "");
-			this.carrierMothershipUuid = mothershipUuidString.isEmpty() ? null : java.util.UUID.fromString(mothershipUuidString);
+			this.carrierMothershipUuid = tudursvehiclemod$parseUuidOrNull(mothershipUuidString);
 			this.carrierMothershipSeatIndex = view.getIntOr("CarrierMothershipSeatIndex", 0);
 			this.carrierMothershipWeaponIndex = view.getIntOr("CarrierMothershipWeaponIndex", 0);
 			this.carrierReturning = view.getBooleanOr("CarrierReturning", false);
@@ -2018,20 +2018,24 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 			this.entityData.set(CARRIER_PLAYER_CONTROLLED, view.getBooleanOr("CarrierPlayerControlled", false));
 			this.carrierLaunchedAgainstTarget = view.getBooleanOr("CarrierLaunchedAgainstTarget", false);
 			String designatedTargetUuidString = view.getStringOr("CarrierLaunchDesignatedTargetUuid", "");
-			if (!designatedTargetUuidString.isEmpty()) {
-				this.carrierLaunchDesignatedTargetUuid = java.util.UUID.fromString(designatedTargetUuidString);
+			java.util.UUID designatedTargetUuid = tudursvehiclemod$parseUuidOrNull(designatedTargetUuidString);
+			if (designatedTargetUuid != null) {
+				this.carrierLaunchDesignatedTargetUuid = designatedTargetUuid;
 				this.carrierLaunchDesignatedWeaponIndex = view.getIntOr("CarrierLaunchDesignatedWeaponIndex", 0);
 			}
-			// See the matching write side. An older save has no CarrierLaunchMothershipUuid: the mothership link (set for a player-fired launch) is the same ship, so it stands in.
+			// See the matching write side. An older save has no CarrierLaunchMothershipUuid: the mothership link (set for a player-fired launch) is the same ship, so it stands in. A CORRUPTED value falls back exactly like an absent one does, rather than silently clearing this launch's own mothership link over a bad string.
 			String launchMothershipUuidString = view.getStringOr("CarrierLaunchMothershipUuid", "");
-			this.carrierLaunchMothershipUuid = !launchMothershipUuidString.isEmpty()
-					? java.util.UUID.fromString(launchMothershipUuidString) : this.carrierMothershipUuid;
+			java.util.UUID parsedLaunchMothershipUuid = launchMothershipUuidString.isEmpty()
+					? null : tudursvehiclemod$parseUuidOrNull(launchMothershipUuidString);
+			this.carrierLaunchMothershipUuid = parsedLaunchMothershipUuid != null
+					? parsedLaunchMothershipUuid : this.carrierMothershipUuid;
 			this.carrierLaunchWaypointCount = view.getIntOr("CarrierLaunchWaypointCount", 0);
 			this.carrierWaitingToLand = view.getBooleanOr("CarrierWaitingToLand", false);
 			this.carrierLandingQueueTicksRemaining = view.getIntOr("CarrierLandingQueueTicksRemaining", 0);
 			String formationRootLeaderUuidString = view.getStringOr("CarrierFormationRootLeaderUuid", "");
-			if (!formationRootLeaderUuidString.isEmpty()) {
-				this.carrierFormationRootLeaderUuid = java.util.UUID.fromString(formationRootLeaderUuidString);
+			java.util.UUID formationRootLeaderUuid = tudursvehiclemod$parseUuidOrNull(formationRootLeaderUuidString);
+			if (formationRootLeaderUuid != null) {
+				this.carrierFormationRootLeaderUuid = formationRootLeaderUuid;
 				this.carrierFormationIndex = view.getIntOr("CarrierFormationIndex", 0);
 				java.util.List<java.util.UUID> restoredRoster = FORMATION_ROSTER.computeIfAbsent(this.carrierFormationRootLeaderUuid, id -> new java.util.ArrayList<>());
 				if (!restoredRoster.contains(this.getUUID())) {

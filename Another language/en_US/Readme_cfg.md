@@ -540,6 +540,36 @@ screen, so changing them requires editing the file directly.
 - The largest relative coordinate (blocks, each axis) the Fire Support
   Center's screen accepts.
 
+### `explosionBlockDestructionPerTick` (server settings)
+
+- Default: `-1` (unlimited)
+- How many block POSITIONS one explosion's block destruction may examine
+  per server tick - a cap on the scan's own cost, not on how many blocks
+  end up broken. `-1` or `0` means unlimited: the whole sphere in one
+  tick, exactly the old behavior. A positive value (e.g. `4096`) spreads
+  a large explosion over several ticks, removing the one-tick freeze a
+  high `ExplosionBlock` weapon could otherwise cause.
+- The count covers the explosion's CUBE, not the sphere itself (positions
+  outside the blast still spend budget, so the effective per-tick coverage
+  is smaller than the configured number), and the scan sweeps from one
+  edge of the cube in one direction - blocks erode from one side of the
+  sphere rather than from its center outward. On small-radius explosions
+  neither is noticeable.
+
+### `maxExplosionBlockRadius` (server settings)
+
+- Default: `-1` (unlimited)
+- The largest explosion block-destruction radius (blocks, from the blast
+  center) the server allows at all, whatever a weapon file's
+  `ExplosionBlock` (or `Explosion` when that isn't set) scales up to
+  (`explosionBlockMultiplier`'s effect included). A server-admin backstop
+  against an unintentionally huge setting freezing the tick.
+- `0` is a real clamp, not "unlimited": it caps the radius at 0 blocks,
+  which in practice breaks NO blocks at all (the single center position
+  counts as outside its own zero-radius sphere unless the center sits
+  exactly on block-corner coordinates). Leave it at `-1` unless a hard
+  radius cap is actually wanted.
+
 ---
 
 ## 5. Resetting force-loaded chunks (`/tvm unloadchunks`)

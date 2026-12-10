@@ -10,8 +10,6 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
-import javax.imageio.ImageIO;
-import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -30,6 +28,17 @@ public class HudScriptLoader implements SimpleSynchronousResourceReloadListener 
 
 	private static Map<String, HudScript> loadedScripts = Map.of();
 	private static Map<String, TextureInfo> loadedTextures = Map.of();
+
+	/** Scripts that threw a RuntimeException while executing (a broken addon script: a %x conversion handed a Double in HudFormat.format, a null deref, ... - note a %d conversion can NOT throw this way: HudFormat's own switch rounds it with Math.round before formatting, while %x/%o/... fall into the default branch that passes the raw Double straight to String.format), keyed by the same lowercase name the script map uses. Held here rather than per HudExecutionContext because that object is built fresh every frame - a per-frame registry would re-run the broken script (and re-log the crash) every frame forever. Entries are cleared on every resource reload so a fixed script starts running again without a restart. See HudExecutionContext.callScript(). */
+	private static final java.util.Set<String> brokenScripts = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+	public static boolean isScriptBroken(String key) {
+		return brokenScripts.contains(key);
+	}
+
+	public static void markScriptBroken(String key) {
+		brokenScripts.add(key);
+	}
 
 	public static Map<String, HudScript> getScripts() {
 		return loadedScripts;
@@ -59,6 +68,8 @@ public class HudScriptLoader implements SimpleSynchronousResourceReloadListener 
 		loadScriptsFromResourceManager(manager, scripts);
 		loadScriptsFromLooseAddons(scripts);
 		loadedScripts = Map.copyOf(scripts);
+		// Whatever threw last session gets one more chance now that the scripts may have changed.
+		brokenScripts.clear();
 		// Always logged (not just on error).
 		System.out.println("[tudursvehiclemod] HUD script reload: found " + loadedScripts.size()
 				+ " script(s): " + loadedScripts.keySet());
@@ -126,9 +137,14 @@ public class HudScriptLoader implements SimpleSynchronousResourceReloadListener 
 			Identifier id = entry.getKey();
 			String key = keyFromFileName(id.getPath(), ".png");
 			try (InputStream stream = entry.getValue().open()) {
-				BufferedImage image = ImageIO.read(stream);
-				if (image != null) {
-					textures.put(key, new TextureInfo(id, image.getWidth(), image.getHeight()));
+				// Header-only read, not a full ImageIO decode: ALL this method needs is the
+				// PNG's own pixel dimensions (the pixels themselves are loaded by the resource
+				// system itself when a HUD script actually draws the texture) - decoding every
+				// pack's every GUI PNG in full, just to read two integers off its IHDR chunk,
+				// was the expensive half of every reload.
+				int[] dimensions = readPngDimensions(stream);
+				if (dimensions != null) {
+					textures.put(key, new TextureInfo(id, dimensions[0], dimensions[1]));
 				} else {
 					System.err.println("[tudursvehiclemod] Could not decode HUD texture " + id + " - skipping");
 				}
@@ -136,6 +152,22 @@ public class HudScriptLoader implements SimpleSynchronousResourceReloadListener 
 				System.err.println("[tudursvehiclemod] Failed to read HUD texture " + id + ": " + e.getMessage());
 			}
 		}
+	}
+
+	/** Reads a PNG's OWN IHDR header - the first 24 bytes are the 8-byte signature, the IHDR chunk's own length+type, then width and height as two big-endian ints - and returns {width, height}, or null if the stream isn't a PNG at all. No pixel data is ever decoded. */
+	private static int[] readPngDimensions(InputStream stream) throws IOException {
+		byte[] header = new byte[24];
+		java.io.DataInputStream in = new java.io.DataInputStream(stream);
+		in.readFully(header);
+		if (header[0] != (byte) 0x89 || header[1] != 'P' || header[2] != 'N' || header[3] != 'G') {
+			return null;
+		}
+		return new int[] { readPngInt(header, 16), readPngInt(header, 20) };
+	}
+
+	private static int readPngInt(byte[] header, int offset) {
+		return ((header[offset] & 0xFF) << 24) | ((header[offset + 1] & 0xFF) << 16)
+				| ((header[offset + 2] & 0xFF) << 8) | (header[offset + 3] & 0xFF);
 	}
 
 	/** Scans tudursvehiclemod-addons/&lt;addon&gt;/assets/&lt;namespace&gt;/ textures/gui/*.png directly with plain file I/O, AND registers each one with the client's.. */
@@ -156,15 +188,14 @@ public class HudScriptLoader implements SimpleSynchronousResourceReloadListener 
 						String key = keyFromFileName(pngFile.getFileName().toString(), ".png");
 						try {
 							Identifier id = Identifier.fromNamespaceAndPath(namespace, "textures/gui/" + relative);
-							BufferedImage awtImage = ImageIO.read(pngFile.toFile());
-							if (awtImage == null) {
-								System.err.println("[tudursvehiclemod] Could not decode loose HUD texture "
-										+ pngFile + " - skipping");
-								continue;
-							}
-							textures.put(key, new TextureInfo(id, awtImage.getWidth(), awtImage.getHeight()));
+							// ONE decode, not two: the old code ran a full ImageIO.read() purely to
+							// read the PNG's width/height, then a SECOND full NativeImage.read() of
+							// the same file for the texture actually registered with the GPU - and
+							// NativeImage carries the dimensions itself, so the first decode was
+							// pure waste on every addon PNG on every reload.
 							try (InputStream in = Files.newInputStream(pngFile)) {
 								NativeImage nativeImage = NativeImage.read(in);
+								textures.put(key, new TextureInfo(id, nativeImage.getWidth(), nativeImage.getHeight()));
 								client.execute(() -> client.getTextureManager()
 										.register(id, new DynamicTexture(id::toString, nativeImage)));
 							}

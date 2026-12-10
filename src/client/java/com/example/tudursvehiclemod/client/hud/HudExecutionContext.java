@@ -40,6 +40,9 @@ public class HudExecutionContext {
 
 	void callScript(String scriptName) {
 		String key = scriptName.toLowerCase(java.util.Locale.ROOT);
+		if (HudScriptLoader.isScriptBroken(key)) {
+			return; // already threw once and got disabled - see HudScriptLoader.brokenScripts
+		}
 		if (!callStack.add(key)) {
 			return; // already executing higher up this Call chain - skip silently
 		}
@@ -53,6 +56,18 @@ public class HudExecutionContext {
 			}
 		} catch (HudCommand.ExitSignal exit) {
 			// Exit unwinds only to here.
+		} catch (RuntimeException e) {
+			// Without this, one bad script (e.g. a HudFormat.format() call with a %x for a
+			// Double argument - IllegalFormatConversionException; %d is rounded before
+			// formatting so it can't throw this way) takes the entire HUD - and
+			// with it the frame - down every single frame, forever, with no way to tell from
+			// the game which script is at fault. Logged once, then disabled until the next
+			// resource reload; the caller (VehicleHud) is left to draw whatever it can.
+			HudScriptLoader.markScriptBroken(key);
+			System.err.println("[tudursvehiclemod] HUD script '" + key
+					+ "' threw " + e.getClass().getSimpleName() + ": " + e.getMessage()
+					+ " - disabling it until the next resource reload (F3+T)");
+			e.printStackTrace();
 		} finally {
 			callStack.remove(key);
 		}

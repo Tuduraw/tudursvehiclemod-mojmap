@@ -102,12 +102,17 @@ public final class FarVehicleSync {
 		}
 	}
 
-	/** Beyond this, a thing is far enough from player not to be sent to it as an entity (the server's view distance, or the type's own tracking range if shorter) - with a margin, so nothing falls in a gap between the two at the edge. A thing that is both is drawn once: the client prefers the entity. */
-	private static double nearSq(ServerPlayer player, net.minecraft.world.entity.EntityType<?> type) {
-		double viewRange = player.level().getServer().getPlayerList().getViewDistance() * 16.0 * 0.75;
+	/** Beyond this, a thing is far enough from player not to be sent to it as an entity (the server's view distance, or the type's own tracking range if shorter) - with a margin, so nothing falls in a gap between the two at the edge. A thing that is both is drawn once: the client prefers the entity.
+	 *
+	 * @param viewRange the player's own view distance in blocks, already scaled - hoisted OUT of the per-entity loops in collect()/collectProjectiles() below: it is the same value for every entity of the call, and walking getServer().getPlayerList().getViewDistance() per entity per interval tick was pointless repeated work. */
+	private static double nearSq(ServerPlayer player, net.minecraft.world.entity.EntityType<?> type, double viewRange) {
 		double trackRange = type.clientTrackingRange() * 16.0 * 0.75;
 		double near = Math.min(viewRange, trackRange);
 		return near * near;
+	}
+
+	private static double viewRangeBlocks(ServerPlayer player) {
+		return player.level().getServer().getPlayerList().getViewDistance() * 16.0 * 0.75;
 	}
 
 	private static List<FarVehicleSnapshotPayload.ProjectileEntry> collectProjectiles(ServerPlayer player, int distance, int maxCount) {
@@ -120,6 +125,7 @@ public final class FarVehicleSync {
 			return List.of();
 		}
 		double maxSq = (double) distance * distance;
+		double viewRange = viewRangeBlocks(player);
 		List<com.example.tudursvehiclemod.entity.projectile.VehicleModelProjectileEntity> found = new ArrayList<>();
 		for (var projectile : ticking) {
 			if (projectile.isRemoved() || projectile.level() != level) {
@@ -127,7 +133,7 @@ public final class FarVehicleSync {
 				continue;
 			}
 			double sq = projectile.distanceToSqr(player);
-			if (sq <= maxSq && sq > nearSq(player, projectile.getType()) && projectile.getBulletModel() != null) {
+			if (sq <= maxSq && sq > nearSq(player, projectile.getType(), viewRange) && projectile.getBulletModel() != null) {
 				found.add(projectile);
 			}
 		}
@@ -153,6 +159,7 @@ public final class FarVehicleSync {
 		}
 		ServerLevel level = player.level();
 		double maxSq = (double) distance * distance;
+		double viewRange = viewRangeBlocks(player);
 		java.util.Set<AbstractVehicleEntity> ticking = TICKING.get(level);
 		if (ticking == null) {
 			return List.of();
@@ -164,7 +171,7 @@ public final class FarVehicleSync {
 				continue;
 			}
 			double sq = vehicle.distanceToSqr(player);
-			if (sq <= maxSq && sq > nearSq(player, vehicle.getType())
+			if (sq <= maxSq && sq > nearSq(player, vehicle.getType(), viewRange)
 					&& !vehicle.isInvisible() && vehicle.getRootVehicle() != player.getRootVehicle()) {
 				found.add(vehicle);
 			}

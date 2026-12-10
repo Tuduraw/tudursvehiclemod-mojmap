@@ -317,12 +317,12 @@ public class SubmarineEntity extends AbstractVehicleEntity implements FreeCamera
 		this.midgetStuckTicks = view.getIntOr("MidgetStuckTicks", 0);
 		String designated = view.getStringOr("MidgetDesignatedTargetUuid", "");
 		// setMidgetDesignatedTarget() would also mark a locked launch; that flag is restored on its own just below.
-		this.midgetDesignatedTargetUuid = designated.isEmpty() ? null : java.util.UUID.fromString(designated);
+		this.midgetDesignatedTargetUuid = tudursvehiclemod$parseUuidOrNull(designated);
 		this.midgetAttackRange = tudursvehiclemod$readDouble(view, "MidgetAttackRange");
 		this.midgetLockedLaunch = view.getBooleanOr("MidgetLockedLaunch", false);
 		this.midgetExtending = view.getBooleanOr("MidgetExtending", false);
 		String mothership = view.getStringOr("MidgetMothershipUuid", "");
-		this.tudursvehiclemod$setMidgetMothership(mothership.isEmpty() ? null : java.util.UUID.fromString(mothership),
+		this.tudursvehiclemod$setMidgetMothership(tudursvehiclemod$parseUuidOrNull(mothership),
 				view.getIntOr("MidgetMothershipWeaponIndex", -1), view.getIntOr("MidgetMothershipSeatIndex", -1),
 				tudursvehiclemod$decodeMidgetWaypoints(view.getStringOr("MidgetLandingWaypoints", "")));
 		this.midgetHatchClosedOnce = view.getBooleanOr("MidgetHatchClosedOnce", false);

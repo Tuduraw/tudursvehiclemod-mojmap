@@ -97,6 +97,8 @@ public class VehicleProjectileEntity extends ThrowableItemProjectile {
 	protected int piercingCount = 0;
 	/** How many blocks this projectile has already pierced through so far - see tudursvehiclemod$tryPierceBlock()'s own doc. */
 	protected int piercedSoFar = 0;
+	/** Which block positions this projectile has already pierced (the piercing branch of tudursvehiclemod$tryPierceBlock() only) - re-hitting one of THESE costs no budget and just passes through, see that method's own doc for why the fixed 1.8-block nudge alone isn't enough on thick or grazing-angle walls. Bounded in practice by piercingCount itself (only budget-spending pierces ever add here), so a plain HashSet is fine. */
+	private final java.util.Set<net.minecraft.core.BlockPos> tudursvehiclemod$piercedBlockPositions = new java.util.HashSet<>();
 	/** FAE - see WeaponStats's own doc. */
 	protected boolean fuelAirExplosive = false;
 	/** BulletColor - see WeaponStats's own doc. Opaque white (no tint) is the default, matching this project's own original, uncolored bullet appearance before this field existed. */
@@ -1245,7 +1247,13 @@ public class VehicleProjectileEntity extends ThrowableItemProjectile {
 		Entity ownerEntity = this.getOwner();
 		LivingEntity owner = ownerEntity instanceof LivingEntity living ? living : null;
 		com.example.tudursvehiclemod.entity.AbstractVehicleEntity firingVehicle = this.tudursvehiclemod$getFiringVehicle();
-		ItemStack stack = this.getDefaultItem().getDefaultInstance();
+		// The parent's OWN item (its projectile_item / display item, set on it at construction -
+		// see the setItem() call in the constructor chain), NOT getDefaultItem(): that default is
+		// IRON_NUGGET, so bomblets used to carry a different ItemStack than the parent shell that
+		// scattered them. This item is NOT what the projectile's own rendering uses (that is the
+		// model/texture), so nothing on screen changes - it only matters wherever the raw ItemStack
+		// itself is read: the spawn/sync packets, anything inspecting getItem(), drops.
+		ItemStack stack = this.getItem();
 		boolean useBombletModel = this.bombletModel != null && this.bombletTexture != null;
 		for (int i = 0; i < this.bombletCount; i++) {
 			Vec3 spreadVelocity = tudursvehiclemod$applyBombletSpread(baseVelocity, this.bombletSpreadRate);
@@ -1269,7 +1277,13 @@ public class VehicleProjectileEntity extends ThrowableItemProjectile {
 			if (firingVehicle != null) {
 				bomblet.tudursvehiclemod$setFiringVehicle(firingVehicle);
 			}
-			serverWorld.addFreshEntity(bomblet);
+			if (serverWorld.addFreshEntity(bomblet)) {
+				// Same treatment tryFireWeapon() gives the parent shell itself right after ITS
+				// own addFreshEntity() (tudursvehiclemod$forceLoadSpawnChunk()'s own doc): without
+				// the chunk claim, a bomblet scattered near a chunk edge can sit in an unloaded
+				// chunk and never tick at all - the cluster simply never deploys its damage.
+				bomblet.tudursvehiclemod$forceLoadSpawnChunk();
+			}
 		}
 		this.discard();
 		return true;
@@ -1308,18 +1322,36 @@ public class VehicleProjectileEntity extends ThrowableItemProjectile {
 		return true;
 	}
 
+	/** Which XZ column (block coordinates) tudursvehiclemod$updateExplosionAltitude()'s own downward ground scan last covered, and the ground height it found there - the scan is redone only when the projectile actually crosses into a different column, instead of every tick for as long as it flies over the same column (a missile's flight is almost entirely same-column: the scan is the expensive part, not the compare). A ground block changed by something else underneath a still-flying projectile can be up to one column-crossing stale - an accepted trade the review's own fix explicitly calls for. Integer.MIN_VALUE/NaN = nothing scanned yet. */
+	private int tudursvehiclemod$groundScanColumnX = Integer.MIN_VALUE;
+	private int tudursvehiclemod$groundScanColumnZ = Integer.MIN_VALUE;
+	private double tudursvehiclemod$groundScanY = Double.NaN;
+
 	/** Per Readme_Weapon.txt's own ExplosionAltitude doc: detonates the
 	 * instant this projectile's own height above whatever solid ground
 	 * is directly below it drops to (or below) explosionAltitude,
 	 * regardless of whether it's actually hit anything yet - meant for a
 	 * missile that should airburst above its own target rather than
 	 * needing a direct hit. Scans straight down from this projectile's
-	 * own current position for the first solid (non-air, non-fluid)
-	 * block - same downward-scan idea as tudursvehiclemod$findWaterSurfaceY(),
-	 * just looking for solid ground instead of a water surface. Returns
-	 * true if this projectile actually exploded/discarded itself this
-	 * tick (the caller should skip the rest of its own tick() in that
-	 * case). */
+	 * own current position for the first solid (non-air) block - same
+	 * downward-scan idea as tudursvehiclemod$findWaterSurfaceY(), just
+	 * looking for solid ground instead of a water surface. Returns true
+	 * if this projectile actually exploded/discarded itself this tick
+	 * (the caller should skip the rest of its own tick() in that case).
+	 *
+	 * <p>Three costs the scan used to carry every tick are gone: the
+	 * redundant per-block getFluidState() read (an air block's fluid
+	 * state is ALWAYS empty - the && above it short-circuited to only
+	 * ever call it on air anyway, so removing it changes nothing), the
+	 * per-tick rescan itself (ground height is cached per XZ column - see
+	 * tudursvehiclemod$groundScanColumnX's own doc, and invalidated whenever
+	 * the projectile ends up BELOW the cached ground - a Piercing round
+	 * breaking down through a roof would otherwise leave the roof's height
+	 * cached under it), and the risk of getBlockState() pulling an unloaded
+	 * chunk in SYNCHRONOUSLY on the server thread when the projectile's own
+	 * chunk claim has been evicted - the column's own chunk is checked ONCE
+	 * up front (hasChunkAt, block coords) and an unloaded column simply
+	 * skips the altitude check this tick. */
 	protected boolean tudursvehiclemod$updateExplosionAltitude() {
 		if (this.explosionAltitude <= 0f) {
 			return false;
@@ -1328,19 +1360,49 @@ public class VehicleProjectileEntity extends ThrowableItemProjectile {
 		if (this.tickCount < EXPLOSION_ALTITUDE_GRACE_TICKS) {
 			return false;
 		}
-		net.minecraft.core.BlockPos.MutableBlockPos scanPos = new net.minecraft.core.BlockPos.MutableBlockPos(
-				net.minecraft.util.Mth.floor(this.getX()),
-				net.minecraft.util.Mth.floor(this.getY()),
-				net.minecraft.util.Mth.floor(this.getZ()));
-		int maxScanHeight = 320;
-		int scanned = 0;
-		while (scanned < maxScanHeight && this.level().getBlockState(scanPos).isAir()
-				&& this.level().getFluidState(scanPos).isEmpty()) {
-			scanPos.move(net.minecraft.core.Direction.DOWN);
-			scanned++;
+		int columnX = net.minecraft.util.Mth.floor(this.getX());
+		int columnZ = net.minecraft.util.Mth.floor(this.getZ());
+		double groundY;
+		// Cache hit, but ONLY while the projectile is still ABOVE the cached ground plane: a
+		// Piercing round that breaks straight down through a roof leaves the ROOF's own height
+		// cached underneath it, and every check after that would measure against a surface it has
+		// already passed through. Once the projectile is below the cached Y the cache is
+		// meaningless, so fall through and rescan the (now genuinely different) column below it.
+		if (columnX == this.tudursvehiclemod$groundScanColumnX && columnZ == this.tudursvehiclemod$groundScanColumnZ
+				&& this.getY() >= this.tudursvehiclemod$groundScanY) {
+			groundY = this.tudursvehiclemod$groundScanY;
+		} else {
+			groundY = Double.NaN;
+			net.minecraft.core.BlockPos.MutableBlockPos scanPos = new net.minecraft.core.BlockPos.MutableBlockPos(
+					columnX, net.minecraft.util.Mth.floor(this.getY()), columnZ);
+			// ONE chunk check up front: the previous per-iteration call passed this column's own
+			// CHUNK coords (x >> 4) into hasChunkAt's (int, int) overload - i.e. it checked a
+			// chunk 16x closer to the world origin, so anywhere past the origin's own loaded
+			// chunks every scan bailed out and the altitude check silently never ran again
+			// (verified in testing: x=3000 stopped exploding at altitude while x=8 still
+			// worked). The BlockPos overload takes the column's own position, and the column
+			// never moves during a scan, so a single check is all this needs.
+			if (this.level().hasChunkAt(scanPos)) {
+				int maxScanHeight = 320;
+				int scanned = 0;
+				while (scanned < maxScanHeight) {
+					if (!this.level().getBlockState(scanPos).isAir()) {
+						break;
+					}
+					scanPos.move(net.minecraft.core.Direction.DOWN);
+					scanned++;
+				}
+				groundY = scanPos.getY() + 1.0;
+				this.tudursvehiclemod$groundScanColumnX = columnX;
+				this.tudursvehiclemod$groundScanColumnZ = columnZ;
+				this.tudursvehiclemod$groundScanY = groundY;
+			}
 		}
-		double groundY = scanPos.getY() + 1.0;
-		if (this.getY() - groundY > this.explosionAltitude) {
+		if (!Double.isNaN(groundY) && this.getY() - groundY > this.explosionAltitude) {
+			return false;
+		}
+		if (Double.isNaN(groundY)) {
+			// Nothing trustworthy under this column right now (unloaded chunk) - no check this tick rather than guessing.
 			return false;
 		}
 		this.tudursvehiclemod$explodeIfConfigured(this.getX(), this.getY(), this.getZ());
@@ -2547,14 +2609,91 @@ public class VehicleProjectileEntity extends ThrowableItemProjectile {
 	 * own doc for why. Silently skips only truly unbreakable blocks
 	 * (bedrock, barrier, etc. - vanilla's own convention for these is a
 	 * negative block hardness) and doesn't drop any items, matching a
-	 * typical explosion's own usual behavior. */
+	 * typical explosion's own usual behavior.
+	 *
+	 * <p>How much of the sphere one call covers is governed by two
+	 * VehicleModServerConfig settings, both of which default to the exact
+	 * pre-existing behavior (everything in one go, no radius clamp):
+	 * explosionBlockDestructionPerTick spreads the scan over several ticks
+	 * - the budget counts block POSITIONS examined, not blocks broken, so
+	 * it bounds the per-tick scan cost itself, and the walk uses a lazy
+	 * BlockPos iterator over the explosion's CUBE (O(1) memory, never a
+	 * materialized list) - and maxExplosionBlockRadius is a server-admin
+	 * backstop against a weapon file's explosionBlockPower (or the
+	 * explosionBlockMultiplier) scaling up to a radius not worth running
+	 * at all. Neither setting is a gameplay limit by default.
+	 *
+	 * <p>Two honest caveats about the spread path's shape, both verified in
+	 * testing: the budget counts positions of the CUBE, not of the sphere
+	 * itself, so roughly half of every tick's budget is spent on positions
+	 * outside the blast (the radius filter drops them after they're counted)
+	 * - the effective per-tick sphere coverage is smaller than the configured
+	 * number. And the scan order is BlockPos.betweenClosed's own lexicographic
+	 * sweep from the cube's minimum corner, NOT from the blast center outward,
+	 * so blocks erode from one side of the sphere in rather than the near
+	 * edge breaking first; on anything but a small radius this is
+	 * imperceptible, but it is not center-out. */
 	protected static void tudursvehiclemod$destroyBlocksManually(ServerLevel world, double x, double y, double z, float power) {
+		com.example.tudursvehiclemod.VehicleModServerConfig config = com.example.tudursvehiclemod.VehicleModServerConfig.get();
 		int radius = Math.max(1, Math.round(power * 2f));
+		if (config.maxExplosionBlockRadius >= 0) {
+			radius = Math.min(radius, config.maxExplosionBlockRadius);
+		}
 		net.minecraft.core.BlockPos center = net.minecraft.core.BlockPos.containing(x, y, z);
 		double radiusSq = (double) radius * radius;
-		for (net.minecraft.core.BlockPos pos : net.minecraft.core.BlockPos.betweenClosed(
-				center.offset(-radius, -radius, -radius), center.offset(radius, radius, radius))) {
+		java.util.Iterator<net.minecraft.core.BlockPos> scan = net.minecraft.core.BlockPos.betweenClosed(
+				center.offset(-radius, -radius, -radius), center.offset(radius, radius, radius)).iterator();
+		int perTick = config.explosionBlockDestructionPerTick;
+		if (perTick <= 0) {
+			// Unlimited (the default): the whole sphere this tick, exactly as before - the lazy
+			// iterator itself keeps this O(1) in memory regardless of radius.
+			tudursvehiclemod$destroyBlocksScanChunk(world, x, y, z, scan, radiusSq, Long.MAX_VALUE, false);
+			return;
+		}
+		// Spread path: one scheduled task per batch of at most perTick positions. Scheduled during
+		// an entity's own tick it runs at the END of that same tick (ServerTickTasks' own doc), so
+		// the blast's first batch still lands within the same tick as the explosion itself; anything
+		// still left over is re-scheduled from INSIDE a running task, which ServerTickTasks defers to
+		// the NEXT tick - the per-tick budget is therefore exactly honored. Blocks erode from one side
+		// of the sphere in, in the iterator's own order (a lexicographic sweep from the cube's minimum
+		// corner - NOT center-out), and the budget counts cube positions, roughly half of which lie
+		// outside the sphere itself - see this method's own doc for both caveats.
+		com.example.tudursvehiclemod.ServerTickTasks.schedule(new com.example.tudursvehiclemod.ServerTickTasks.Task() {
+			@Override
+			public boolean tick(net.minecraft.server.MinecraftServer server) {
+				if (!tudursvehiclemod$destroyBlocksScanChunk(world, x, y, z, scan, radiusSq, perTick, true)) {
+					com.example.tudursvehiclemod.ServerTickTasks.schedule(this); // scheduled from inside the running list, so it starts next tick
+				}
+				return true;
+			}
+		});
+	}
+
+	/** One batch of tudursvehiclemod$destroyBlocksManually()'s own scan: consumes at most budget
+	 * positions from scan (a position counts against the budget whether or not it ends up broken,
+	 * and whether or not it is inside the blast sphere at all - the iterator walks the CUBE and the
+	 * radius filter drops outside positions only after they're counted; the budget bounds the SCAN's
+	 * own cost, chunk reads included), breaking every breakable one it passes. Returns true once
+	 * scan is exhausted (nothing left to schedule), false if it ran out of budget mid-cube.
+	 *
+	 * @param skipMissingChunks true only on the multi-tick spread path: a chunk the explosion's own
+	 *                          chunks weren't in anymore by a later batch's tick is skipped rather
+	 *                          than pulled back in just to erode it - the unlimited single-tick path
+	 *                          keeps vanilla's own behavior of whatever getBlockState() does with an
+	 *                          unloadable position, untouched. */
+	private static boolean tudursvehiclemod$destroyBlocksScanChunk(ServerLevel world, double x, double y, double z,
+			java.util.Iterator<net.minecraft.core.BlockPos> scan, double radiusSq, long budget, boolean skipMissingChunks) {
+		long examined = 0;
+		while (scan.hasNext()) {
+			if (examined >= budget) {
+				return false;
+			}
+			net.minecraft.core.BlockPos pos = scan.next();
+			examined++;
 			if (pos.distToLowCornerSqr(x, y, z) > radiusSq) {
+				continue;
+			}
+			if (skipMissingChunks && !world.hasChunkAt(pos)) {
 				continue;
 			}
 			net.minecraft.world.level.block.state.BlockState state = world.getBlockState(pos);
@@ -2566,6 +2705,7 @@ public class VehicleProjectileEntity extends ThrowableItemProjectile {
 			}
 			world.destroyBlock(pos, false);
 		}
+		return true;
 	}
 
 	/** The vanilla EXPLOSION_EMITTER burst and the
@@ -2680,11 +2820,30 @@ public class VehicleProjectileEntity extends ThrowableItemProjectile {
 			serverWorld.destroyBlock(pos, false);
 			return true;
 		}
+		if (this.tudursvehiclemod$piercedBlockPositions.contains(pos)) {
+			// Already pierced through this exact block once - a thick wall, or a grazing angle where
+			// the nudge below didn't quite clear it, lands the projectile back inside a block it has
+			// been through before. Passing through it again costs NO budget (it was already paid for
+			// the first time) instead of burning piercingCount on the same wall every tick until the
+			// budget runs out and the projectile stalls inside it. Checked ahead of the budget check
+			// below so a re-hit still passes through even once the budget is spent.
+			Vec3 rehitVelocity = this.getDeltaMovement();
+			double rehitSpeed = rehitVelocity.length();
+			if (rehitSpeed > 1.0E-6) {
+				Vec3 rehitNudge = rehitVelocity.scale(1.8 / rehitSpeed);
+				this.setPos(this.getX() + rehitNudge.x, this.getY() + rehitNudge.y, this.getZ() + rehitNudge.z);
+			}
+			return true;
+		}
 		if (this.piercingCount <= 0 || this.piercedSoFar >= this.piercingCount) {
 			return false;
 		}
-		if (state.getBlock().getExplosionResistance() >= 3600000f) {
-			// Unbreakable (bedrock, end portal frames,..) - doesn't pierce.
+		if (state.getDestroySpeed(serverWorld, pos) < 0f) {
+			// Unbreakable (bedrock, end portal frames,..) - doesn't pierce. Deliberately the SAME
+			// convention as tudursvehiclemod$destroyBlocksManually()'s own unbreakable check, not
+			// getExplosionResistance() >= 3600000f: the two agree on every vanilla block, but an
+			// addon block with hardness -1 and a LOW blast resistance used to be pierceable while
+			// being unbreakable by any explosion - one definition of "unbreakable" now.
 			return false;
 		}
 		Vec3 velocity = this.getDeltaMovement();
@@ -2697,6 +2856,7 @@ public class VehicleProjectileEntity extends ThrowableItemProjectile {
 			Vec3 nudge = velocity.scale(1.8 / speed);
 			this.setPos(this.getX() + nudge.x, this.getY() + nudge.y, this.getZ() + nudge.z);
 		}
+		this.tudursvehiclemod$piercedBlockPositions.add(pos.immutable());
 		this.piercedSoFar++;
 		return true;
 	}

@@ -88,6 +88,20 @@ public final class WeaponTargeting {
 						// Never a vehicle's crew - the shooter's own back-seater or dummy pilot, or anyone aboard another vehicle (lock the vehicle itself instead): a missile sent after a passenger chases the seat, not the thing that can be hit.
 						&& !(e.getVehicle() instanceof AbstractVehicleEntity)
 						&& (excluded == null || !excluded.test(e)))) {
+			// Cheap checks FIRST, expensive classification LAST: tudursvehiclemod$classifyTargetPosition()
+			// is a full 256-block raycast per call, and the search box can hold a lot of entities - running
+			// it before the distance/cone checks meant paying that raycast for every entity in the box
+			// regardless of whether it could ever win. Reordering changes nothing about the result: the
+			// classification only ever mattered for candidates that were already going to beat bestDot.
+			Vec3 toCandidate = candidate.position().subtract(eyePos);
+			double distance = toCandidate.length();
+			if (distance < 1.0 || distance > effectiveLockRange) {
+				continue;
+			}
+			double dot = toCandidate.normalize().dot(viewDir);
+			if (dot <= bestDot) {
+				continue;
+			}
 			// Per Readme_Weapon.txt's own documented distinction ("AAMissile 空中にいるモブを追跡するミサイル" / "ATMissile 地上にいるモブを追跡するミサイル" - based on the TARGET's own current physical state, not its entity/vehicle type): a single shared classification (tudursvehiclemod$classifyTargetPosition()) determines whether a candidate is currently AIRBORNE, on the SURFACE (ground, or floating/standing on top of water), or SUBMERGED (underwater) - AA_MISSILE requires AIRBORNE, AT_MISSILE requires SURFACE; SUBMERGED is excluded from both (a submerged target is its own distinct category now, reserved for WeaponType.ASWeapon - see that enum's own doc). MISSILE (this project's own type, see that enum's own doc) and everything else stays unrestricted.
 			if (weaponType == WeaponType.AA_MISSILE || weaponType == WeaponType.AT_MISSILE) {
 				TargetPosition required = weaponType == WeaponType.AA_MISSILE ? TargetPosition.AIRBORNE : TargetPosition.SURFACE;
@@ -95,16 +109,8 @@ public final class WeaponTargeting {
 					continue;
 				}
 			}
-			Vec3 toCandidate = candidate.position().subtract(eyePos);
-			double distance = toCandidate.length();
-			if (distance < 1.0 || distance > effectiveLockRange) {
-				continue;
-			}
-			double dot = toCandidate.normalize().dot(viewDir);
-			if (dot > bestDot) {
-				bestDot = dot;
-				best = candidate;
-			}
+			bestDot = dot;
+			best = candidate;
 		}
 		return best;
 	}

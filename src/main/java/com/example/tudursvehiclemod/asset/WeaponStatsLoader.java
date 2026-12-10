@@ -877,6 +877,9 @@ public final class WeaponStatsLoader {
 		return Character.toUpperCase(name.charAt(0)) + name.substring(1);
 	}
 
+	/** Raw values already warned about once - toFloat() is called ~100 times per weapon file (and every file is re-parsed on every resource reload), so an unparseable value would otherwise spam the log once per call site per reload. Keyed on the raw value itself, which is the only context toFloat() has (its signature is deliberately unchanged - every existing call site keeps working as-is). */
+	private static final java.util.Set<String> warnedUnparseableFloats = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
 	private static float toFloat(String value, float fallback) {
 		if (value == null) {
 			return fallback;
@@ -884,6 +887,14 @@ public final class WeaponStatsLoader {
 		try {
 			return Float.parseFloat(value);
 		} catch (NumberFormatException e) {
+			// A present-but-unparseable value used to fall back SILENTLY - a typo'd number in a
+			// weapon file (a stray comma, "1.0f", a half-typed value) would quietly change that
+			// weapon's behaviour with nothing in the log to point at it. Warned once per distinct
+			// raw value; null/empty stays silent on purpose (an absent key legitimately means
+			// "use the default" for most of these keys).
+			if (!value.isBlank() && warnedUnparseableFloats.add(value)) {
+				LOGGER.warn("[tudursvehiclemod] Unparseable number '{}' in a weapon config - using the fallback {} instead. Check for a typo (the value may be in a different weapon file).", value, fallback);
+			}
 			return fallback;
 		}
 	}

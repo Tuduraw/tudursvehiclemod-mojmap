@@ -58,6 +58,11 @@ public class ObjModel {
 		/** Floats per vertex in data() - see this class's own doc. */
 		public static final int FLOATS_PER_VERTEX = 5;
 
+		/** Builds a Triangles directly from already-flat arrays, for per-frame geometry written straight into buffers (the wake tiles - see VehicleEntityRenderer's own tudursvehiclemod$renderWakeTiles()) instead of being packed from a list of Vertex objects. The arrays are taken AS-IS, not copied: the caller must not mutate or reuse them for as long as this instance is in use, which for the wake caller means per-call (fresh) arrays - the submitted geometry's draw command runs LATER in the frame than the call that submitted it, so a single shared scratch buffer would be overwritten under an earlier vehicle's still-queued command. */
+		static Triangles ofRaw(float[] data, int vertexCount, float[] faceNormals, int verticesPerFace) {
+			return new Triangles(data, vertexCount, faceNormals, verticesPerFace);
+		}
+
 		static final Triangles EMPTY = new Triangles(new float[0], 0, new float[0], 4);
 
 		/** Packs a group's own FACES into this flat form, keeping quads whole wherever the render pipeline can accept them.
