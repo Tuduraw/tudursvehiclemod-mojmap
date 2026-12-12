@@ -245,6 +245,17 @@ public class ConfigMenuScreen extends Screen {
 						: config.farVehicleRenderDistance >= 512 ? 1024 : 512));
 
 		entries.add(new ConfigEntry(
+				config.simplifiedVehicleRenderDistance <= 0
+						? Component.translatable("gui.tudursvehiclemod.config.simplified_vehicle_distance.off")
+						: Component.translatable("gui.tudursvehiclemod.config.simplified_vehicle_distance", config.simplifiedVehicleRenderDistance),
+				"gui.tudursvehiclemod.config.simplified_vehicle_distance.tooltip",
+				// off -> 128 -> 256 -> 512 -> 1024 -> off; any other value (set in the file) moves on to the next of these above it.
+				() -> config.simplifiedVehicleRenderDistance = config.simplifiedVehicleRenderDistance >= 1024 ? 0
+						: config.simplifiedVehicleRenderDistance >= 512 ? 1024
+						: config.simplifiedVehicleRenderDistance >= 256 ? 512
+						: config.simplifiedVehicleRenderDistance >= 128 ? 256 : 128));
+
+		entries.add(new ConfigEntry(
 				tudursvehiclemod$toggleLabel("gui.tudursvehiclemod.config.third_person_hud", config.showHudInThirdPerson),
 				"gui.tudursvehiclemod.config.third_person_hud.tooltip",
 				() -> config.showHudInThirdPerson = !config.showHudInThirdPerson));

@@ -60,6 +60,8 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 		super.extractRenderState(entity, state, tickProgress);
 
 		VehicleDefinition def = entity.getDefinition();
+		// How coarsely it's drawn at this distance - 0 near (see SimplifiedVehicleRendering).
+		state.simplifyCell = SimplifiedVehicleRendering.cellAt(Math.sqrt(state.distanceToCameraSq)) / Math.max(1.0e-3f, def.scale());
 		state.model = def.model();
 		state.definitionId = entity.getVehicleDefinitionId();
 		state.texture = def.texture();
@@ -368,7 +370,9 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 				animatedGroups = merged;
 			}
 
-			renderTriangles(queue, matrices, layer, model.getTrianglesExcluding(animatedGroups), light, tintColor);
+			// Far away (state.simplifyCell set - SimplifiedVehicleRendering), each piece of geometry is drawn simplified instead: the same parts, moving the same way, with less detail. Not the crawler tracks' links, which are small but many - simplified they would go, and the vehicle with them would float.
+			float simplifyCell = state.simplifyCell;
+			renderTriangles(queue, matrices, layer, model.simplified(model.getTrianglesExcluding(animatedGroups), simplifyCell), light, tintColor);
 
 			// Plain body groups moving with a toggle part (asset.PartLinks).
 			if (!state.linkedPartMatrices.isEmpty()) {
@@ -383,7 +387,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 					}
 					matrices.pushPose();
 					tudursvehiclemod$applyLinkedParent(state, entry.getKey(), matrices);
-					renderTriangles(queue, matrices, layer, partTriangles, light, tintColor);
+					renderTriangles(queue, matrices, layer, model.simplified(partTriangles, simplifyCell), light, tintColor);
 					matrices.popPose();
 				}
 			}
@@ -403,7 +407,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 					}
 					matrices.pushPose();
 					tudursvehiclemod$applyLinkedParent(state, group, matrices);
-					renderTriangles(queue, matrices, layer, partTriangles, lampLight, tintColor);
+					renderTriangles(queue, matrices, layer, model.simplified(partTriangles, simplifyCell), lampLight, tintColor);
 					matrices.popPose();
 				}
 			}
@@ -438,7 +442,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 						part.axisX(), part.axisY(), part.axisZ(),
 						state.spinningPartsPhase.getOrDefault(part.part(), 0f)));
 				matrices.translate(-part.pivotX(), -part.pivotY(), -part.pivotZ());
-				renderTriangles(queue, matrices, layer, partTriangles, light, tintColor);
+				renderTriangles(queue, matrices, layer, model.simplified(partTriangles, simplifyCell), light, tintColor);
 				matrices.popPose();
 			}
 
@@ -469,7 +473,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 							part.axisX(), part.axisY(), part.axisZ(), part.maxAngle() * progress));
 					matrices.translate(-part.pivotX(), -part.pivotY(), -part.pivotZ());
 				}
-				renderTriangles(queue, matrices, layer, partTriangles, light, tintColor);
+				renderTriangles(queue, matrices, layer, model.simplified(partTriangles, simplifyCell), light, tintColor);
 				matrices.popPose();
 			}
 
@@ -515,7 +519,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 					matrices.translate(0.0, 0.0, -recoilOffset);
 				}
 				matrices.translate(-part.pivotX(), -part.pivotY(), -part.pivotZ());
-				renderTriangles(queue, matrices, layer, partTriangles, light, tintColor);
+				renderTriangles(queue, matrices, layer, model.simplified(partTriangles, simplifyCell), light, tintColor);
 				matrices.popPose();
 			}
 
@@ -531,7 +535,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 				matrices.pushPose();
 				matrices.last().pose().mul(entry.getValue());
 				matrices.last().normal().mul(entry.getValue().normal(new org.joml.Matrix3f()));
-				renderTriangles(queue, matrices, layer, partTriangles, light, tintColor);
+				renderTriangles(queue, matrices, layer, model.simplified(partTriangles, simplifyCell), light, tintColor);
 				matrices.popPose();
 			}
 
@@ -547,7 +551,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 				matrices.translate(wheelPart.pivotX(), wheelPart.pivotY(), wheelPart.pivotZ());
 				matrices.mulPose(rotation);
 				matrices.translate(-wheelPart.pivotX(), -wheelPart.pivotY(), -wheelPart.pivotZ());
-				renderTriangles(queue, matrices, layer, partTriangles, light, tintColor);
+				renderTriangles(queue, matrices, layer, model.simplified(partTriangles, simplifyCell), light, tintColor);
 				matrices.popPose();
 			}
 
@@ -563,7 +567,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 				matrices.translate(rollerPart.pivotX(), rollerPart.pivotY(), rollerPart.pivotZ());
 				matrices.mulPose(rotation);
 				matrices.translate(-rollerPart.pivotX(), -rollerPart.pivotY(), -rollerPart.pivotZ());
-				renderTriangles(queue, matrices, layer, partTriangles, light, tintColor);
+				renderTriangles(queue, matrices, layer, model.simplified(partTriangles, simplifyCell), light, tintColor);
 				matrices.popPose();
 			}
 
@@ -579,7 +583,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 				matrices.translate(steeringWheelPart.pivotX(), steeringWheelPart.pivotY(), steeringWheelPart.pivotZ());
 				matrices.mulPose(rotation);
 				matrices.translate(-steeringWheelPart.pivotX(), -steeringWheelPart.pivotY(), -steeringWheelPart.pivotZ());
-				renderTriangles(queue, matrices, layer, partTriangles, light, tintColor);
+				renderTriangles(queue, matrices, layer, model.simplified(partTriangles, simplifyCell), light, tintColor);
 				matrices.popPose();
 			}
 
@@ -595,7 +599,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 				matrices.translate(surface.pivotX(), surface.pivotY(), surface.pivotZ());
 				matrices.mulPose(state.controlSurfaceRotations.get(i));
 				matrices.translate(-surface.pivotX(), -surface.pivotY(), -surface.pivotZ());
-				renderTriangles(queue, matrices, layer, partTriangles, light, tintColor);
+				renderTriangles(queue, matrices, layer, model.simplified(partTriangles, simplifyCell), light, tintColor);
 				matrices.popPose();
 			}
 
@@ -661,7 +665,7 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 						rotor.axisX(), rotor.axisY(), rotor.axisZ(),
 						com.example.tudursvehiclemod.asset.VtolRotorPart.resolveAngleDegrees(state.vtolTiltProgress)));
 				matrices.translate(-rotor.pivotX(), -rotor.pivotY(), -rotor.pivotZ());
-				renderTriangles(queue, matrices, layer, partTriangles, light, tintColor);
+				renderTriangles(queue, matrices, layer, model.simplified(partTriangles, simplifyCell), light, tintColor);
 				matrices.popPose();
 			}
 
@@ -680,11 +684,11 @@ public class VehicleEntityRenderer extends EntityRenderer<AbstractVehicleEntity,
 				if (state.linkedPartMatrices.containsKey(part.part())) {
 					matrices.pushPose();
 					tudursvehiclemod$applyLinkedParent(state, part.part(), matrices);
-					renderTriangles(queue, matrices, layer, partTriangles, light, tintColor);
+					renderTriangles(queue, matrices, layer, model.simplified(partTriangles, simplifyCell), light, tintColor);
 					matrices.popPose();
 					continue;
 				}
-				ammoBatch.add(partTriangles);
+				ammoBatch.add(model.simplified(partTriangles, simplifyCell));
 			}
 			if (!ammoBatch.isEmpty()) {
 				renderTriangles(queue, matrices, layer, ammoBatch, light, tintColor, true);

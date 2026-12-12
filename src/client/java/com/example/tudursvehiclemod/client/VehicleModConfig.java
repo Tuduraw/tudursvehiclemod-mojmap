@@ -32,6 +32,9 @@ public final class VehicleModConfig {
 	/** How far (blocks) far vehicles are drawn, when renderFarVehicles is on; the server may cap it lower. */
 	public int farVehicleRenderDistance = 2048;
 
+	/** From how far (blocks from the camera) vehicles are drawn simplified - less detail, the same parts moving the same way (client.render.SimplifiedVehicleRendering). Goes by this distance alone, not the render distance: the far vehicles over an LOD mod's terrain and ordinary ones alike. 0: never. */
+	public int simplifiedVehicleRenderDistance = 256;
+
 	/** Whether VehicleHud still draws in third-person view (default true, matching pre-existing behavior); first person is unaffected either way. */
 	public boolean showHudInThirdPerson = true;
 

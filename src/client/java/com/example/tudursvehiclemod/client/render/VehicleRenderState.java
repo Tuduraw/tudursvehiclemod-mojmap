@@ -17,6 +17,9 @@ public class VehicleRenderState extends EntityRenderState {
 	/** Purely cosmetic (rotor spin, wheel spin,..). */
 	public float animationPhase;
 
+	/** The cell size (model units) its geometry is simplified to at its distance from the camera (ObjModel.simplified(), SimplifiedVehicleRendering), 0 for full detail. */
+	public float simplifyCell;
+
 	/** Purely cosmetic extra Y offset - see AbstractVehicleEntity's own getRenderYOffset() doc. Defaults to 0 (no effect) for every vehicle type except CarEntity. */
 	public float renderYOffset;
 

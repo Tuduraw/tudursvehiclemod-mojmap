@@ -133,6 +133,95 @@ public class ObjModel {
 			}
 		}
 
+		/** A coarser copy for drawing far away (vertex clustering): every vertex moves to the average of the vertices sharing its cell of a grid of the given size (model units), and a face whose corners end up in fewer than three cells - one smaller than a cell, or a sliver across one - is dropped, as is a second face over the same cells facing the same way. A surviving face keeps its own texture coordinates and normal, so the texture still lands roughly where it did; detail smaller than a cell goes. The source itself (not a copy) when that saves under a tenth of its vertices - not worth the memory. */
+		static Triangles simplify(Triangles source, float cell) {
+			int perFace = source.verticesPerFace;
+			int faces = source.vertexCount / perFace;
+			if (faces == 0 || !(cell > 0f)) {
+				return source;
+			}
+			float[] d = source.data;
+			float inverse = 1f / cell;
+			// Each vertex's cell, and each cell's average position.
+			java.util.HashMap<Long, Integer> cellIds = new java.util.HashMap<>();
+			int[] cellOf = new int[source.vertexCount];
+			float[] sums = new float[source.vertexCount * 3];
+			int[] counts = new int[source.vertexCount];
+			for (int vertex = 0; vertex < source.vertexCount; vertex++) {
+				int base = vertex * FLOATS_PER_VERTEX;
+				long key = ((long) ((int) Math.floor(d[base] * inverse) & 0x1FFFFF) << 42)
+						| ((long) ((int) Math.floor(d[base + 1] * inverse) & 0x1FFFFF) << 21)
+						| ((int) Math.floor(d[base + 2] * inverse) & 0x1FFFFF);
+				Integer id = cellIds.get(key);
+				if (id == null) {
+					id = cellIds.size();
+					cellIds.put(key, id);
+				}
+				cellOf[vertex] = id;
+				sums[id * 3] += d[base];
+				sums[id * 3 + 1] += d[base + 1];
+				sums[id * 3 + 2] += d[base + 2];
+				counts[id]++;
+			}
+			for (int id = 0; id < cellIds.size(); id++) {
+				sums[id * 3] /= counts[id];
+				sums[id * 3 + 1] /= counts[id];
+				sums[id * 3 + 2] /= counts[id];
+			}
+			float[] data = new float[source.vertexCount * FLOATS_PER_VERTEX];
+			float[] normals = new float[faces * 3];
+			java.util.HashSet<FaceCells> kept = new java.util.HashSet<>();
+			int[] corners = new int[4];
+			int out = 0;
+			for (int face = 0; face < faces; face++) {
+				int distinct = 0;
+				for (int corner = 0; corner < perFace; corner++) {
+					int id = cellOf[face * perFace + corner];
+					boolean seen = false;
+					for (int i = 0; i < distinct; i++) {
+						seen |= corners[i] == id;
+					}
+					if (!seen) {
+						corners[distinct++] = id;
+					}
+				}
+				if (distinct < 3) {
+					continue;
+				}
+				java.util.Arrays.sort(corners, 0, distinct);
+				float nx = source.faceNormals[face * 3], ny = source.faceNormals[face * 3 + 1], nz = source.faceNormals[face * 3 + 2];
+				int facing = (nx >= 0f ? 1 : 0) | (ny >= 0f ? 2 : 0) | (nz >= 0f ? 4 : 0);
+				if (!kept.add(new FaceCells(corners[0], corners[1], corners[2], distinct > 3 ? corners[3] : -1, facing))) {
+					continue;
+				}
+				for (int corner = 0; corner < perFace; corner++) {
+					int vertex = face * perFace + corner;
+					int id = cellOf[vertex];
+					int to = (out * perFace + corner) * FLOATS_PER_VERTEX;
+					data[to] = sums[id * 3];
+					data[to + 1] = sums[id * 3 + 1];
+					data[to + 2] = sums[id * 3 + 2];
+					data[to + 3] = d[vertex * FLOATS_PER_VERTEX + 3];
+					data[to + 4] = d[vertex * FLOATS_PER_VERTEX + 4];
+				}
+				normals[out * 3] = nx;
+				normals[out * 3 + 1] = ny;
+				normals[out * 3 + 2] = nz;
+				out++;
+			}
+			if (out == 0) {
+				return EMPTY;
+			}
+			if (out * 10 > faces * 9) {
+				return source;
+			}
+			return new Triangles(java.util.Arrays.copyOf(data, out * perFace * FLOATS_PER_VERTEX), out * perFace, java.util.Arrays.copyOf(normals, out * 3), perFace);
+		}
+
+		/** The cells a simplified face spans (sorted; -1 for a triangle's missing fourth) and which way it faces (the signs of its normal) - two faces alike are one. */
+		private record FaceCells(int a, int b, int c, int d, int facing) {
+		}
+
 		/** Concatenates several groups' own packed triangles into one. Face normals are copied rather than recomputed, since concatenation never changes any triangle's own three vertices. */
 		static Triangles concat(List<Triangles> parts) {
 			int totalVertices = 0;
@@ -203,6 +292,22 @@ public class ObjModel {
 			}
 			return Triangles.concat(retained);
 		});
+	}
+
+	/** The simplified copies of this model's geometry (Triangles.simplify()), by source and cell size - worked out in the background, so as not to hold up a frame; they live and die with this model (a resource reload makes a new one). A Triangles has no equals() of its own, so a source is matched by identity: a group's, or getTrianglesExcluding()'s cached one. */
+	private final Map<SimplifiedKey, java.util.concurrent.CompletableFuture<Triangles>> simplifiedCache = new java.util.concurrent.ConcurrentHashMap<>();
+
+	private record SimplifiedKey(Triangles source, float cell) {
+	}
+
+	/** source simplified to the given cell size (model units) for drawing far away - see Triangles.simplify(). The first ask starts working it out in the background and gets source itself back, as does every ask until it's ready (or if it failed). cell 0 or less: source. */
+	public Triangles simplified(Triangles source, float cell) {
+		if (!(cell > 0f) || source.isEmpty()) {
+			return source;
+		}
+		java.util.concurrent.CompletableFuture<Triangles> simplified = this.simplifiedCache.computeIfAbsent(new SimplifiedKey(source, cell),
+				key -> java.util.concurrent.CompletableFuture.supplyAsync(() -> Triangles.simplify(source, cell), net.minecraft.util.Util.backgroundExecutor()));
+		return simplified.isDone() && !simplified.isCompletedExceptionally() ? simplified.join() : source;
 	}
 
 	/** Triangles for one named group (e.g. */

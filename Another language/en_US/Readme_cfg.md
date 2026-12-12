@@ -229,6 +229,30 @@ with one setting. Default is `beam`.
 - How far far vehicles are drawn when "Draw far vehicles" is on. If the
   server's limit (`farVehicleSyncMaxDistance`) is shorter, that applies.
 
+### Simplified vehicles (`simplifiedVehicleRenderDistance`) - immediate
+
+- Values on the screen: Off / 128 / 256 / 512 / 1024 (blocks, default:
+  256; any value in the file, `0` for off)
+- Vehicles farther than this from the camera are drawn with simplified
+  shapes, for less rendering load (mostly the vertices written out every
+  frame) - the far vehicles for LOD mods and ordinary vehicles within the
+  render distance alike. Where it switches is set here, not by the chunk
+  render distance.
+- How: the body and each part are each merged onto a grid (vertex
+  clustering). The grid grows with distance, so detail under about two
+  pixels on screen (at 1080p and a 70 field of view) goes. Its size steps
+  in powers of two (0.25, 0.5, 1, 2... up to 16 blocks), so the look
+  changes slightly at each step.
+  - Moving parts (landing gear, turrets, propellers and the like) still
+    move. Crawler tracks aren't simplified (many small links - simplified,
+    they would vanish).
+  - Search lights, nav lights, wakes and the rest are drawn as near.
+  - A simplified shape is made in the background the first time it's
+    needed; until it's ready (a few frames) the full shape is drawn.
+- For example (a test high-poly ship, about 240,000 vertices): about 93% of
+  the vertices around 300 blocks, 29% from 400, 7% from 700, 2% from 1400.
+  A model with few vertices to begin with gains less.
+
 ### Third-person HUD (`showHudInThirdPerson`) - immediate
 
 - Default: `true`

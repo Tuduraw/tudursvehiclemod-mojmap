@@ -1387,7 +1387,10 @@ missiles and bombs - over the distant terrain as well (both are off by
 default), including vehicles in force-loaded chunks (where CAS/carrier
 aircraft and flying projectiles keep chunks loaded, or another mod does).
 Their moving parts (landing gear, turrets and the like) are drawn as they
-are, and their engine and weapon fire sounds play. See `Readme_cfg.md`
+are, and their engine and weapon fire sounds play. Vehicles farther than
+the client setting "Simplified vehicles" (`simplifiedVehicleRenderDistance`,
+256 blocks by default - set apart from the chunk render distance) are drawn
+with simplified shapes, for less load. See `Readme_cfg.md`
 for the details and caveats (they may show through distant terrain, fog
 settings, and so on).
 
