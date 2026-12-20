@@ -48,6 +48,9 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 	/** The crash this destroyed aircraft is in (tudursvehiclemod$beginCrash()): a CRASH_* pattern, plus CRASH_LEFT when it turns to the left; 0 for none. Synced, since the pilot's own client moves the aircraft (tudursvehiclemod$updateCrashMotion() runs on every side). */
 	private static final EntityDataAccessor<Integer> CRASH_STATE =
 			SynchedEntityData.defineId(AircraftEntity.class, EntityDataSerializers.INT);
+	/** Whether an AircraftGuidance flew this aircraft on the server's last tick (tudursvehiclemod$isGuided()). Synced so a client treats it as throttle-driven too, and keeps the server's throttle instead of spooling it down as for an unmanned aircraft. */
+	private static final EntityDataAccessor<Boolean> GUIDED =
+			SynchedEntityData.defineId(AircraftEntity.class, EntityDataSerializers.BOOLEAN);
 
 	/** The highest throttle in standby mode. */
 	public static final float STANDBY_MAX_THROTTLE = 0.3f;
@@ -283,6 +286,131 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 		builder.define(CAS_WAYPOINT_SPEED_FRACTION, 0.0f);
 		builder.define(STANDBY, false);
 		builder.define(CRASH_STATE, 0);
+		builder.define(GUIDED, false);
+	}
+
+	/** See AircraftGuidance. Server side only; null (the default) = none. */
+	private AircraftGuidance guidance;
+	/** Set while this tick's movement update let the guidance fly (tudursvehiclemod$pollGuidance()); published to GUIDED at the end of the tick. */
+	private boolean guidedThisTick;
+
+	/** How strongly a guidance's attitude error turns into a rotation rate (per tick, before the aircraft's own rate limits and ROTATION_SMOOTHING): low enough that, behind the smoothing, it settles without swinging past (about 3% at most). */
+	private static final float GUIDANCE_ATTITUDE_GAIN = 0.1f;
+
+	/** Installs (or with null removes) the AircraftGuidance that flies this aircraft while it is unmanned. Server side only - the client is moved by the normal entity sync, as for any aircraft flying itself. Not together with an ExternalMotionController (which replaces the physics this flies through). */
+	public void tudursvehiclemod$setGuidance(AircraftGuidance guidance) {
+		if (this.level().isClientSide()) {
+			throw new IllegalStateException("AircraftGuidance is server side only");
+		}
+		if (guidance != null && this.tudursvehiclemod$getExternalMotionController() != null) {
+			throw new IllegalStateException("AircraftGuidance cannot be installed together with an ExternalMotionController");
+		}
+		if (guidance == null && this.guidance != null && !(this.getControllingPassenger() instanceof Player)) {
+			// The control surfaces it was moving go back to neutral.
+			this.setSyncedSidewaysInput(0f);
+		}
+		this.guidance = guidance;
+	}
+
+	public AircraftGuidance tudursvehiclemod$getGuidance() {
+		return this.guidance;
+	}
+
+	/** Whether an AircraftGuidance is flying this aircraft right now (it was asked on the server's last tick). Either side. */
+	public boolean tudursvehiclemod$isGuided() {
+		return this.entityData.get(GUIDED);
+	}
+
+	/** A guided aircraft's speed comes from its throttle, as a piloted one's does - so an engine failure caps that throttle (once), rather than lowering the top speed. */
+	@Override
+	protected boolean tudursvehiclemod$isThrottleDriven() {
+		return super.tudursvehiclemod$isThrottleDriven()
+				|| (this.tudursvehiclemod$getExternalMotionController() == null && this.tudursvehiclemod$isGuided());
+	}
+
+	/** Whether one of this mod's own autopilots has this aircraft (a CAS/Carrier route or glide, a Drone Center link or its formation flight, a player flying a Carrier aircraft) - an AircraftGuidance gives way to them. */
+	private boolean tudursvehiclemod$isOnBuiltInAutopilot() {
+		return this.casWaypointOverride != null || this.droneLandingCenter != null
+				|| this.tudursvehiclemod$isUsingRampedAutopilotThrottle() || this.tudursvehiclemod$isCarrierPlayerControlled();
+	}
+
+	/** This tick's command from the installed AircraftGuidance, or null when it doesn't fly the aircraft this tick (see AircraftGuidance's doc for when). Server side. */
+	private AircraftGuidance.Command tudursvehiclemod$pollGuidance(VehicleDefinition def, Player player, boolean bellyLanded) {
+		AircraftGuidance current = this.guidance;
+		if (current == null || this.level().isClientSide() || player != null || bellyLanded
+				|| this.tudursvehiclemod$isDestroyed() || this.tudursvehiclemod$getExternalMotionController() != null
+				|| this.tudursvehiclemod$isOnBuiltInAutopilot()) {
+			return null;
+		}
+		float maxSpeed = this.tudursvehiclemod$getEffectiveMaxSpeed()
+				* Mth.lerp(this.getLandingGearProgress(), GEAR_DEPLOYED_MAX_SPEED_MULTIPLIER, 1f);
+		float stallEngageFraction = Mth.lerp(this.getLandingGearProgress(), def.stallSpeedFraction() - 0.1f, def.stallSpeedFraction());
+		float throttleCap = this.tudursvehiclemod$isEngineStopped() ? 0f : this.tudursvehiclemod$getEngineThrottleCap();
+		AircraftGuidance.State state = new AircraftGuidance.State(this.stalling, this.surfacedState,
+				(float) this.getDeltaMovement().length(), maxSpeed, maxSpeed * stallEngageFraction,
+				maxSpeed * (def.stallSpeedFraction() + 0.1f), this.getThrottle(), throttleCap);
+		AircraftGuidance.Command command = current.tudursvehiclemod$guide(this, state);
+		if (command != null) {
+			this.guidedThisTick = true;
+		}
+		return command;
+	}
+
+	/** Moves the throttle towards a guidance's command at a pilot's pace (the same step as the W/S keys), within what the engine gives; returns the throttle now in effect. */
+	private float tudursvehiclemod$applyGuidanceThrottle(VehicleDefinition def, AircraftGuidance.Command command) {
+		float current = this.getThrottle();
+		float max = this.tudursvehiclemod$capForwardThrottle(1f);
+		float target = Float.isNaN(command.throttle()) ? current : Mth.clamp(command.throttle(), 0f, 1f);
+		target = Math.min(target, max);
+		float step = 0.015f * def.throttleUpDown().orElse(1.0f);
+		float next = current + Mth.clamp(target - current, -step, step);
+		// Already beyond what a damaged engine gives: down to it at once, as for a pilot.
+		next = Math.min(next, max);
+		this.setThrottleDirect(next);
+		return this.getThrottle();
+	}
+
+	/** Turns a guidance's attitude command into one tick of control rates, limited exactly as a pilot's are (yaw/pitch/roll rates, ROTATION_SMOOTHING, max_roll), and applies it through the same path as a pilot's input. The error is taken in the aircraft's own frame (the rotation from the current attitude to the target), so a banked aircraft turns by pulling, as with a player. */
+	private void tudursvehiclemod$applyGuidanceAttitude(AircraftGuidance.Command command) {
+		float[] current = extractYawPitchRoll(this.orientation);
+		float yaw = Float.isNaN(command.yaw()) ? current[0] : command.yaw();
+		float pitch = Float.isNaN(command.pitch()) ? current[1] : Mth.clamp(command.pitch(), -89f, 89f);
+		float roll;
+		if (Float.isNaN(command.roll())) {
+			float maxBank = Math.min(COORDINATED_TURN_MAX_BANK_DEGREES, this.tudursvehiclemod$getMaxBank());
+			roll = Mth.clamp(Mth.wrapDegrees(yaw - current[0]) * COORDINATED_TURN_BANK_GAIN, -maxBank, maxBank);
+		} else {
+			roll = Mth.wrapDegrees(command.roll());
+		}
+		Quaternionf target = new Quaternionf()
+				.rotationY((float) Math.toRadians(-yaw))
+				.rotateX((float) Math.toRadians(pitch))
+				.rotateZ((float) Math.toRadians(roll));
+		Quaternionf error = new Quaternionf(this.orientation).conjugate().mul(target).normalize();
+		if (error.w < 0f) {
+			error.set(-error.x, -error.y, -error.z, -error.w);
+		}
+		// The error as a rotation vector (axis times angle, degrees) in the aircraft's own frame.
+		float sinHalf = (float) Math.sqrt(error.x * error.x + error.y * error.y + error.z * error.z);
+		float angle = (float) Math.toDegrees(2.0 * Math.atan2(sinHalf, error.w));
+		float scale = sinHalf > 1.0e-6f ? angle / sinHalf : 0f;
+		float errPitch = error.x * scale;
+		float errYaw = -error.y * scale;
+		float errRoll = -error.z * scale;
+
+		float multiplier = this.tudursvehiclemod$maneuverabilityMultiplier();
+		float yawRate = getYawFollowRateDegrees() * multiplier;
+		float pitchRate = getPitchFollowRateDegrees() * multiplier;
+		float rollRate = this.tudursvehiclemod$getRollRate() * multiplier;
+		float targetYawDelta = Mth.clamp(errYaw * GUIDANCE_ATTITUDE_GAIN, -yawRate, yawRate);
+		float targetPitchDelta = Mth.clamp(errPitch * GUIDANCE_ATTITUDE_GAIN, -pitchRate, pitchRate);
+		float targetRollDelta = Mth.clamp(errRoll * GUIDANCE_ATTITUDE_GAIN, -rollRate, rollRate);
+		// Anything a player's mouse left behind is not this tick's input.
+		this.pendingYawInput = 0f;
+		this.pendingPitchInput = 0f;
+		// The stick position everyone sees (ailerons, a control stick, the HUD's stick_x), as a pilot's left/right input would show it.
+		this.setSyncedSidewaysInput(rollRate > 0f ? Mth.clamp(targetRollDelta / rollRate, -1f, 1f) : 0f);
+		this.tudursvehiclemod$applyControlRates(targetYawDelta, targetPitchDelta, targetRollDelta, false);
 	}
 
 	/** Called once per tick by the stall check: true keeps the aircraft out of a stall this tick. None by default; VtolEntity keeps one for a short while after converting to aircraft mode (see its own override). */
@@ -438,8 +566,7 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 			this.pendingPitchInput = 0f;
 		}
 
-		// Every axis of player-controlled maneuvering (yaw, pitch, roll) drops to 1/10 of normal while destroyed.
-		float destroyedManeuverabilityMultiplier = this.tudursvehiclemod$isDestroyed() ? 0.1f : 1f;
+		float destroyedManeuverabilityMultiplier = this.tudursvehiclemod$maneuverabilityMultiplier();
 		float yawRate = getYawFollowRateDegrees() * destroyedManeuverabilityMultiplier;
 		float pitchRate = getPitchFollowRateDegrees() * destroyedManeuverabilityMultiplier;
 		float targetYawDelta = freeLook ? 0f : Mth.clamp(this.pendingYawInput, -yawRate, yawRate);
@@ -451,6 +578,16 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 		// Sign flipped per request.
 		float targetRollDelta = this.getSyncedSidewaysInput() * this.tudursvehiclemod$getRollRate() * destroyedManeuverabilityMultiplier;
 
+		this.tudursvehiclemod$applyControlRates(targetYawDelta, targetPitchDelta, targetRollDelta, true);
+	}
+
+	/** Every axis of controlled maneuvering (yaw, pitch, roll) drops to 1/10 of normal while destroyed - a player's and an AircraftGuidance's alike. */
+	private float tudursvehiclemod$maneuverabilityMultiplier() {
+		return this.tudursvehiclemod$isDestroyed() ? 0.1f : 1f;
+	}
+
+	/** One tick of controlled rotation, shared by a player (updateOrientation()) and an AircraftGuidance (tudursvehiclemod$applyGuidanceAttitude()): eases the applied yaw/pitch/roll rates towards these targets (degrees a tick, already within the aircraft's own rate limits), holds the bank to max_roll, rotates the orientation in its own local frame and syncs the result. levelAssist: after a long spell without input, ease back towards level (a player's hands-off assist; a guidance holds its own attitude instead). */
+	private void tudursvehiclemod$applyControlRates(float targetYawDelta, float targetPitchDelta, float targetRollDelta, boolean levelAssist) {
 		// Ease the ACTUALLY-APPLIED delta towards the target rate each tick, rather than jumping straight to it.
 		this.smoothedYawDelta += (targetYawDelta - this.smoothedYawDelta) * ROTATION_SMOOTHING;
 		this.smoothedPitchDelta += (targetPitchDelta - this.smoothedPitchDelta) * ROTATION_SMOOTHING;
@@ -472,7 +609,7 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 
 		// Based on the RAW target (before smoothing), not the smoothed value that was actually applied above.
 		boolean hasInput = targetYawDelta != 0f || targetPitchDelta != 0f || targetRollDelta != 0f;
-		if (hasInput || this.isManualMode()) {
+		if (hasInput || this.isManualMode() || !levelAssist) {
 			this.noInputTicks = 0;
 			this.rollSnapTargetLocked = false;
 		} else {
@@ -668,6 +805,9 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 		}
 		this.wasPiloted = player != null;
 
+		// An addon's AircraftGuidance stands in for the pilot (server side, unmanned only): its command goes in where a player's throttle and stick input do below, and nothing else of the physics changes.
+		AircraftGuidance.Command guidanceCommand = this.tudursvehiclemod$pollGuidance(def, player, bellyLanded);
+
 		float throttle;
 		boolean standby = this.tudursvehiclemod$isStandby();
 		if (bellyLanded) {
@@ -697,6 +837,11 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 			// enough speed to turn effectively" concept once airborne.
 			throttle = applyPivotTurnThrottleRestriction(def, throttle, this.getSyncedSidewaysInput(),
 					0.015f * def.throttleUpDown().orElse(1.0f));
+		} else if (guidanceCommand != null) {
+			throttle = this.tudursvehiclemod$applyGuidanceThrottle(def, guidanceCommand);
+		} else if (this.level().isClientSide() && this.tudursvehiclemod$isGuided()) {
+			// The server's guidance holds this throttle; spooling it down here would only show a dying engine between syncs.
+			throttle = getThrottle();
 		} else {
 			// Unpiloted: gradually spool the throttle down instead of holding whatever it was left at.
 			throttle = Math.max(0f, getThrottle() - UNMANNED_THROTTLE_DECAY);
@@ -820,13 +965,16 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 			this.rollSnapTargetLocked = false;
 			this.stallYawLocked = false;
 
-			// Always reset the moment this aircraft is surfaced, regardless of speed.
-			if (player != null) {
+			// Always reset the moment this aircraft is surfaced, regardless of speed. A guidance flies it like a pilot here too, so its takeoff run lifts off the same way.
+			if (player != null || guidanceCommand != null) {
 				this.hasLifted = false;
 			}
 			this.steepClimbTicks = 0;
 		} else if (this.stalling) {
-			// Stalled (airborne, too slow to fly).
+			// Stalled (airborne, too slow to fly). Ahead of a guidance's attitude command too: it is ignored until the aircraft has recovered by itself (only its throttle still applies).
+			if (guidanceCommand != null) {
+				this.setSyncedSidewaysInput(0f);
+			}
 			tudursvehiclemod$forceNoseDown();
 			this.hasLifted = true;
 			this.groundAttitudeYawLocked = false;
@@ -838,6 +986,14 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 			// Not unpiloted-and-airborne right now, so the next time it becomes so (this player dismounts mid-air) it locks a fresh target yaw.
 			this.levelFlightYawLocked = false;
 			// Not surfaced right now, so the next landing locks a fresh target too.
+			this.groundAttitudeYawLocked = false;
+			this.groundLevelYawLocked = false;
+			this.stallYawLocked = false;
+		} else if (guidanceCommand != null) {
+			// An AircraftGuidance flying it: the same attitude path as a pilot's input, with the same bookkeeping, so the unmanned levelling locks a fresh heading once it lets go.
+			this.tudursvehiclemod$applyGuidanceAttitude(guidanceCommand);
+			this.hasLifted = true;
+			this.levelFlightYawLocked = false;
 			this.groundAttitudeYawLocked = false;
 			this.groundLevelYawLocked = false;
 			this.stallYawLocked = false;
@@ -3571,7 +3727,16 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 
 	@Override
 	public void tick() {
+		this.guidedThisTick = false;
 		super.tick();
+		if (!this.level().isClientSide()) {
+			// Published after the movement update, which is not reached at all in some states (a VTOL in helicopter mode, a transition) - so the flag also drops there.
+			boolean wasGuided = this.entityData.get(GUIDED);
+			this.entityData.set(GUIDED, this.guidedThisTick);
+			if (wasGuided && !this.guidedThisTick && !(this.getControllingPassenger() instanceof Player)) {
+				this.setSyncedSidewaysInput(0f);
+			}
+		}
 		this.tudursvehiclemod$updateBellyOffset();
 		if (this.level().isClientSide()) {
 			this.tudursvehiclemod$updateElevatorDeflection();

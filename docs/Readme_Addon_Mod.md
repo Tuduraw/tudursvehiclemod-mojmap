@@ -47,6 +47,7 @@
 | 車両以外(携帯装備など)から武器を発射 | `WeaponProjectileFactory`で弾体を生成し、`WeaponTargeting`で照準・ロックオンを行う |
 | HUDスクリプトに独自の変数を追加 | `HudVariableProvider.EVENT`にリスナーを登録する |
 | 機体の位置・姿勢を外部から直接制御 | `tudursvehiclemod$setExternalMotionController()`でコントローラーを設定(スロットル・操舵・照準も指定可) |
+| 無人の航空機を通常の飛行物理のまま経路に沿って飛ばす | `AircraftEntity`の`tudursvehiclemod$setGuidance()`で`AircraftGuidance`を設定(「11. 外部から位置と姿勢を制御する」) |
 | 弾のブロック破壊を条件付きで無効にする | `VehicleProjectileEvents.ALLOW_BLOCK_DAMAGE`にリスナーを登録する |
 | 独自の弾・爆発をサーバーのダメージ・爆発の倍率に従わせる | `DamageScaling.hitEntity()`・`DamageScaling.explode()`を使う(「13. そのほかのフック」) |
 | ドローンセンターのパイロットを差し替える | `DroneCenterBlockEntity`の`tudursvehiclemod$createDummyPilot()`をオーバーライド |
@@ -775,6 +776,97 @@ public class PathController implements AbstractVehicleEntity.ExternalMotionContr
 ```
 
 これらは描画のたびにも呼ばれます。重い処理は避けてください。
+
+### 通常の飛行物理のまま経路を飛ばす(AircraftGuidance)
+
+`ExternalMotionController`は物理演算を丸ごと置き換えるため、失速・衝突・墜落も起きません。
+無人の航空機を**通常の飛行物理のまま**経路に沿って飛ばしたい場合は、代わりに
+`AircraftGuidance`を使います。プレイヤーの代わりに「どちらへ機首を向け、スロットルを
+どれだけにするか」を毎tick指示する仮想パイロットで、指示はプレイヤーの操作と同じ箇所
+(スロットルと姿勢の更新)にだけ入ります。
+
+```java
+HeadingAltitudeGuidance guidance = new HeadingAltitudeGuidance()
+        .setSpeedFraction(0.8f);        // 最高速度の80%を保つ
+guidance.flyTowards(waypoint);          // その点へ向かい、その高さを保つ
+aircraft.tudursvehiclemod$setGuidance(guidance);   // サーバー側で設定
+
+// 毎tick(アドオン側): 到達したら次の点へ
+if (guidance.horizontalDistanceTo(aircraft) < 30) {
+    guidance.flyTowards(nextWaypoint);
+}
+
+// 終了時
+aircraft.tudursvehiclemod$setGuidance(null);
+```
+
+- **物理はそのまま**: 失速(判定とヒステリシス・機首下げ・墜落)、上昇・降下時の速度変化、
+  脚の空気抵抗、燃料消費、エンジン故障、`move()`による衝突と墜落ダメージ、着陸・着水・沈没は
+  プレイヤーが操縦するときとまったく同じに動きます。指示も、プレイヤーと同じ制限
+  (ヨー・ピッチ・ロールの速さ、`max_roll`、スロットルの増減の速さ、エンジン故障による
+  スロットル上限)の範囲で反映されます
+- **失速が優先**: 失速中は姿勢の指示は無視され、機体自身の失速処理(機首下げ)が回復まで
+  操縦します。スロットルの指示は失速中も反映されます(増速して回復するため)。速度・位置・
+  姿勢を直接設定する手段や、失速を解除する手段はありません
+- **指示が使われる条件**: サーバー側で、プレイヤーが操縦しておらず、機体が墜落・胴体着陸・
+  沈没・破壊のいずれでもなく、本体の自動操縦(ドローンセンター連動・編隊・着陸ルート・
+  CAS/艦載機のルートや滑空)にも入っていないとき。VTOLは飛行機モードのときだけで、
+  ヘリモードと遷移中は使われません。条件を満たさないtickは、通常の無人機の動作
+  (スロットルが下がり、水平飛行へ戻る)になります
+- **同期**: サーバーだけで動きます。クライアントは通常のエンティティ同期で表示され、
+  位置パケットの扱いは変わりません。スロットル(`THROTTLE`)と左右の操舵入力
+  (エルロンなどの可動部品・HUDの`stick_x`)も通常どおり同期されます
+- **エンジン故障**: 指示中の機体は「スロットルで速度が決まる機体」として扱われ、
+  エンジン故障はスロットルの上限としてだけ1回効きます(最高速度は下がりません)
+- **開始・終了**: 開始時も終了時も姿勢や速度は切り替わらず、その時点の運動量・スロットル・
+  失速状態のまま続きます。終了すると通常の無人機の動作に戻ります。プレイヤーが乗り込めば
+  そのときのスロットルから操縦を引き継ぎます
+- `ExternalMotionController`と同時には設定できません(`IllegalStateException`)。クライアント側で
+  設定しても例外になります
+- 保存されません。再読み込みされた機体には設定し直してください
+- 指示しているかどうかは`tudursvehiclemod$isGuided()`(両側)で確認できます
+
+#### 独自のガイダンスを書く
+
+`AircraftGuidance`は関数型インターフェースで、毎tick`Command`(目標のヨー・ピッチ・ロール・
+スロットル)を返します。`null`を返すと、そのtickは通常の無人機の動作になります。
+
+```java
+aircraft.tudursvehiclemod$setGuidance((plane, state) -> {
+    if (state.speed() < state.stallRecoverySpeed() * 1.2f) {
+        return AircraftGuidance.Command.of(Float.NaN, 0f, 1f);   // 針路はそのまま、水平・全開
+    }
+    return AircraftGuidance.Command.of(targetYaw, -10f, 0.8f);   // ヨー、ピッチ(負で機首上げ)、スロットル
+});
+```
+
+| `Command`の値 | 内容 |
+|---|---|
+| `yaw` | 目標の機首方位(度、`getYRot()`と同じ規約)。`NaN`で現在の方位 |
+| `pitch` | 目標のピッチ(度、`getXRot()`と同じ規約で**負が機首上げ**)。`NaN`で現在のピッチ |
+| `roll` | 目標のバンク(度)。`NaN`で目標方位への旋回に合わせて自動でバンクする |
+| `throttle` | 目標スロットル(0〜1、空中で後進はなし)。`NaN`で現在の値 |
+
+`State`には、そのtick開始時点の`stalling`(失速中)・`surfaced`(接地中)・`speed`(対気速度)・
+`maxSpeed`・`stallSpeed`(これを下回ると失速)・`stallRecoverySpeed`(失速がここまで戻ると回復)・
+`throttle`・`throttleCap`(エンジンが出せる最大スロットル)が入ります。速度の単位はブロック/tickです。
+位置と姿勢は機体から直接読みます(`position()`・`getYRot()`・`getXRot()`・`getRoll()`)。
+
+目標は「設定する値」ではなく「向かう先」です。機体は自分の旋回・ロールの速さで目標へ近づくため、
+急な指示でも姿勢が跳ぶことはありません。旋回は機体の座標系で行われるため、バンクした状態では
+引き起こしで曲がります(大きく旋回すると、一時的に高度が変わることがあります)。
+
+`HeadingAltitudeGuidance`は、針路(または目標点)・高度・対気速度を保つ標準の実装です。
+失速速度に近づくと上昇をやめてスロットルを全開にします。地上からの離陸滑走もできます(直進のみで、地上では向きを変えません)。
+
+| メソッド | 内容 |
+|---|---|
+| `flyTowards(Vec3)` | その点へ向かい、その高さを保つ。`null`で解除 |
+| `setHeading(float)` | その方位を保つ(目標点は解除) |
+| `setAltitude(double)` | その高さ(Y)を保つ。`NaN`で水平飛行 |
+| `setSpeedFraction(float)` | 保つ対気速度(最高速度に対する割合、既定0.8) |
+| `setPitchLimits(float, float)` | 上昇・降下の最大角(度、既定20・30) |
+| `horizontalDistanceTo(AircraftEntity)` | 目標点までの水平距離(到達判定用) |
 
 ---
 

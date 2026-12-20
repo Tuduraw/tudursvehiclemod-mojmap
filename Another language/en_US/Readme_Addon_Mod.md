@@ -47,6 +47,7 @@ All of the following are genuinely extensible.
 | Fire weapons from outside a vehicle (handheld equipment, etc.) | Create projectiles with `WeaponProjectileFactory` and aim or lock on with `WeaponTargeting` |
 | Add your own variables to HUD scripts | Register a listener with `HudVariableProvider.EVENT` |
 | Control a vehicle's position and attitude directly | Set a controller with `tudursvehiclemod$setExternalMotionController()` (it can give throttle, steering and aim too) |
+| Fly an unmanned aircraft along a route through its normal flight physics | Set an `AircraftGuidance` with `AircraftEntity`'s `tudursvehiclemod$setGuidance()` ("11. Controlling position and attitude from outside") |
 | Keep some projectiles from damaging blocks | Register a listener on `VehicleProjectileEvents.ALLOW_BLOCK_DAMAGE` |
 | Make your own projectiles and explosions follow the server's damage and explosion multipliers | Use `DamageScaling.hitEntity()` and `DamageScaling.explode()` ("13. Other hooks") |
 | Replace a Drone Center's pilot | Override `tudursvehiclemod$createDummyPilot()` of `DroneCenterBlockEntity` |
@@ -786,6 +787,96 @@ public class PathController implements AbstractVehicleEntity.ExternalMotionContr
 ```
 
 These are also called for every frame drawn; keep them cheap.
+
+### Flying a route through the normal flight physics (AircraftGuidance)
+
+An `ExternalMotionController` replaces the physics outright, so nothing stalls, collides or crashes. To fly
+an unmanned aircraft along a route **through its normal flight physics**, use an `AircraftGuidance` instead:
+a stand-in pilot that says, every tick, where the nose should point and how much throttle to use. Its command
+goes in only where a player's input does (the throttle and the attitude update).
+
+```java
+HeadingAltitudeGuidance guidance = new HeadingAltitudeGuidance()
+        .setSpeedFraction(0.8f);        // hold 80% of top speed
+guidance.flyTowards(waypoint);          // head for that point and hold its height
+aircraft.tudursvehiclemod$setGuidance(guidance);   // on the server
+
+// Every tick (in the addon): on to the next point once there
+if (guidance.horizontalDistanceTo(aircraft) < 30) {
+    guidance.flyTowards(nextWaypoint);
+}
+
+// When done
+aircraft.tudursvehiclemod$setGuidance(null);
+```
+
+- **The physics are untouched**: the stall (its check and hysteresis, the nose dropping, the crash), the speed
+  change in a climb or dive, the landing gear's drag, fuel use, an engine failure, `move()` with its collisions
+  and crash damage, landing, ditching and sinking all work exactly as they do for a player. The command is held
+  to a player's limits too (yaw/pitch/roll rates, `max_roll`, how fast the throttle moves, an engine failure's
+  throttle cap)
+- **The stall comes first**: while stalled, the attitude command is ignored and the aircraft's own stall handling
+  (nose down) flies it until it recovers. The throttle command still applies (to recover by adding power). There
+  is no way to set the speed, position or attitude directly, or to end a stall
+- **When the command is used**: on the server, with no player at the controls, the aircraft not crashing,
+  belly-landed, sinking or destroyed, and not on one of the base mod's own autopilots (a Drone Center link,
+  formation flight, landing route, a CAS/Carrier route or glide). A VTOL only in aircraft mode - not in
+  helicopter mode or a transition. On any other tick the aircraft does what an unmanned aircraft always does
+  (the throttle spools down, it levels out)
+- **Sync**: it runs on the server only. Clients show the aircraft through the normal entity sync; position
+  packets are handled as usual. The throttle and the left/right input (ailerons and other moving parts, the
+  HUD's `stick_x`) are synced as usual too
+- **Engine failure**: a guided aircraft counts as throttle-driven, so an engine failure applies once, as a
+  throttle cap (its top speed isn't lowered as well)
+- **Start and end**: neither changes the attitude or speed; the aircraft carries on with its momentum, throttle
+  and stall state. Once it ends, the aircraft behaves as any unmanned aircraft. A player who boards takes over
+  from the throttle it had
+- It can't be set together with an `ExternalMotionController` (`IllegalStateException`), nor on the client
+- It isn't saved; set it again on a reloaded aircraft
+- `tudursvehiclemod$isGuided()` (either side) tells whether it is flying the aircraft right now
+
+#### Writing your own guidance
+
+`AircraftGuidance` is a functional interface returning a `Command` (target yaw, pitch, roll and throttle) every
+tick. Returning `null` leaves that tick to the normal unmanned behavior.
+
+```java
+aircraft.tudursvehiclemod$setGuidance((plane, state) -> {
+    if (state.speed() < state.stallRecoverySpeed() * 1.2f) {
+        return AircraftGuidance.Command.of(Float.NaN, 0f, 1f);   // keep the heading, level, full power
+    }
+    return AircraftGuidance.Command.of(targetYaw, -10f, 0.8f);   // yaw, pitch (negative = nose up), throttle
+});
+```
+
+| `Command` value | Meaning |
+|---|---|
+| `yaw` | Target heading (degrees, the `getYRot()` convention). `NaN` keeps the current one |
+| `pitch` | Target pitch (degrees, the `getXRot()` convention: **negative is nose up**). `NaN` keeps the current one |
+| `roll` | Target bank (degrees). `NaN` banks into the turn towards `yaw` by itself |
+| `throttle` | Target throttle (0 to 1, no reverse in the air). `NaN` keeps the current one |
+
+`State` holds, as of the start of the tick: `stalling`, `surfaced` (on the ground), `speed` (airspeed),
+`maxSpeed`, `stallSpeed` (below it, it stalls), `stallRecoverySpeed` (a stall ends once back up to it),
+`throttle` and `throttleCap` (the most throttle the engine gives). Speeds are in blocks a tick. Read position
+and attitude from the aircraft itself (`position()`, `getYRot()`, `getXRot()`, `getRoll()`).
+
+The targets are where to go, not values to set: the aircraft moves towards them at its own turn and roll
+rates, so even an abrupt command never makes the attitude jump. Turning happens in the aircraft's own frame,
+so a banked aircraft turns by pulling (a hard turn can briefly change its height).
+
+`HeadingAltitudeGuidance` is the standard implementation, holding a heading (or a target point), a height and
+an airspeed. Near the stall speed it stops climbing and opens the throttle fully. It can make a takeoff run from
+the ground too (straight ahead only - it doesn't turn on the ground).
+
+| Method | Meaning |
+|---|---|
+| `flyTowards(Vec3)` | Head for that point and hold its height. `null` clears it |
+| `setHeading(float)` | Hold that heading (clears the target point) |
+| `setAltitude(double)` | Hold that height (Y). `NaN` flies level |
+| `setSpeedFraction(float)` | Airspeed to hold (fraction of top speed, default 0.8) |
+| `setPitchLimits(float, float)` | Steepest climb and dive (degrees, default 20 and 30) |
+| `horizontalDistanceTo(AircraftEntity)` | Horizontal distance to the target point (for arrival checks) |
 
 ---
 
