@@ -60,16 +60,23 @@ public class ShipEntity extends AbstractVehicleEntity {
 		return Identifier.fromNamespaceAndPath(VehicleMod.MOD_ID, "ship");
 	}
 
+	/** Driven through SurfaceGuidance (tudursvehiclemod$setSurfaceGuidance()). */
+	@Override
+	public GuidanceKind tudursvehiclemod$getGuidanceKind() {
+		return GuidanceKind.SURFACE;
+	}
+
 	@Override
 	protected void updateVehicleMovement(VehicleDefinition def) {
 		// If this vehicle is currently following a Drone Center's own GROUND route, this sets this tick's own steering/throttle inputs from that route and then falls straight through into the ordinary physics below with those inputs already in place - deliberately NOT a separate movement path of its own (see AbstractVehicleEntity's own tudursvehiclemod$updateGroundWaypointAutopilot() doc for why driving inputs, rather than velocity, is what keeps this vehicle type's own part animation/roll/sound behavior working unchanged).
 		this.tudursvehiclemod$applyGroundWaypointAutopilotInputs(def);
+		this.tudursvehiclemod$applySurfaceGuidanceInputs(def);
 		// A sinking wreck's attitude and descent are driven entirely by AbstractVehicleEntity's own tudursvehiclemod$applySinkingMotion(), which already ran this tick. Returning here leaves that untouched - this vehicle's own buoyancy would otherwise spring it straight back to the surface and the wreck would never go under. move() is still applied so the descent actually happens.
 		if (this.tudursvehiclemod$isSinking()) {
 			this.move(net.minecraft.world.entity.MoverType.SELF, this.getDeltaMovement());
 			return;
 		}
-		if (this.getControllingPassenger() == null && !this.tudursvehiclemod$isFollowingGroundRoute() && this.level().isClientSide()) {
+		if (this.getControllingPassenger() == null && !this.tudursvehiclemod$isAutopilotDriving() && this.level().isClientSide()) {
 			// Skips this method's own local physics recomputation for an unpiloted vehicle on the client, but still applies move() with the current (network-synced) velocity - matching AircraftEntity's own established pattern, since a full early return (skipping move() entirely) would leave the client relying purely on vanilla's passive position interpolation with none of the velocity-driven smoothing.
 			this.move(MoverType.SELF, this.getDeltaMovement());
 			// This.roll is a plain, non-networked field, and this branch otherwise never touches it at all (unlike the piloted/unpiloted-but-server branches below, which both ease it toward 0/rollTarget every tick) - so it freezes at whatever value it held the instant this early return first engages, exactly matching the same category of bug this project has already fixed once for CarEntity's own cruiseSpeed under an identical client-side skip. Eases toward level here too, matching the SAME rollTarget=0 formula (sideways input is always synced-zero for a genuinely unpiloted vehicle) the server-side unpiloted branch below already uses.
@@ -89,7 +96,7 @@ public class ShipEntity extends AbstractVehicleEntity {
 		Entity driver = getControllingPassenger();
 		Vec3 velocity;
 		// Per the same direct report handled in CarEntity's own equivalent gate (see that class's own doc there): a ship following a Drone Center ground route must take this same input-reading path, otherwise the unmanned branch below discards the autopilot's own inputs entirely and it never moves. player is null in that case - safe because updateThrottle() never dereferences it (see that method's own doc).
-		boolean shipFollowingGroundRoute = this.tudursvehiclemod$isFollowingGroundRoute();
+		boolean shipFollowingGroundRoute = this.tudursvehiclemod$isAutopilotDriving();
 		if (driver instanceof Player || shipFollowingGroundRoute) {
 			Player player = driver instanceof Player playerDriver ? playerDriver : null;
 			float throttle = updateThrottle(player, 0.02f * def.throttleUpDown().orElse(1.0f), def.reverseThrottle(), 1.0f);

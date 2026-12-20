@@ -539,7 +539,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 	/** The left/right input as everyone should SEE it - for the parts it moves (wheel steering, steering_wheel_parts - which a pack may also use for ailerons or a control stick) and the HUD's stick_x. getSyncedSidewaysInput() is only right on the server and on the client controlling the vehicle (a plain field each sets itself); every other client reads the server's value, synced (SIDEWAYS_INPUT). The physics keep using getSyncedSidewaysInput(). */
 	public float tudursvehiclemod$getVisualSidewaysInput() {
 		if (this.level().isClientSide() && this.tickCount - this.localSidewaysInputTick > 2
-				&& this.externalMotionController == null && !this.entityData.get(GROUND_ROUTE_ACTIVE)) {
+				&& this.externalMotionController == null && !this.tudursvehiclemod$isAutopilotDriving()) {
 			return this.entityData.get(SIDEWAYS_INPUT);
 		}
 		return this.getSyncedSidewaysInput();
@@ -554,7 +554,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 				return external;
 			}
 		}
-		return this.entityData.get(GROUND_ROUTE_ACTIVE) ? this.entityData.get(GROUND_AUTOPILOT_THROTTLE_INPUT) : this.syncedThrottleInput;
+		return this.tudursvehiclemod$isAutopilotDriving() ? this.entityData.get(GROUND_AUTOPILOT_THROTTLE_INPUT) : this.syncedThrottleInput;
 	}
 
 	/** See getSyncedThrottleInput()'s own doc - same reasoning, same mechanism, for steering instead of throttle. */
@@ -566,7 +566,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 				return external;
 			}
 		}
-		return this.entityData.get(GROUND_ROUTE_ACTIVE) ? this.entityData.get(GROUND_AUTOPILOT_STEER_INPUT) : this.syncedSidewaysInput;
+		return this.tudursvehiclemod$isAutopilotDriving() ? this.entityData.get(GROUND_AUTOPILOT_STEER_INPUT) : this.syncedSidewaysInput;
 	}
 
 	/** See VerticalLevelInputPayload's own doc (SubmarineEntity's own arrow-up/down "ascend/descend without changing pitch"). */
@@ -1082,6 +1082,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		builder.define(GROUND_ROUTE_ACTIVE, false);
 		builder.define(GROUND_AUTOPILOT_THROTTLE_INPUT, 0f);
 		builder.define(GROUND_AUTOPILOT_STEER_INPUT, 0f);
+		builder.define(SURFACE_GUIDED, false);
 		builder.define(SIDEWAYS_INPUT, 0f);
 		builder.define(MANUAL_MODE, false);
 		builder.define(FIRING_WEAPON_BITMASK, 0);
@@ -1452,7 +1453,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 	/** Whether the vehicle's speed comes from its throttle (a player at the controls, or a ground route steering through the same inputs), so an engine failure limits that throttle (tudursvehiclemod$getEngineThrottleCap()) - otherwise it lowers the top speed instead (tudursvehiclemod$getStatusSpeedMultiplier()). */
 	protected boolean tudursvehiclemod$isThrottleDriven() {
 		return this.externalMotionController == null
-				&& (this.getControllingPassenger() instanceof Player || this.tudursvehiclemod$isFollowingGroundRoute());
+				&& (this.getControllingPassenger() instanceof Player || this.tudursvehiclemod$isAutopilotDriving());
 	}
 
 	/** max limited to the engine failure's cap (tudursvehiclemod$getEngineThrottleCap()), for a throttle running 0 to max. */
@@ -1858,6 +1859,9 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.FLOAT);
 	private static final EntityDataAccessor<Float> GROUND_AUTOPILOT_STEER_INPUT =
 			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.FLOAT);
+	/** Whether a SurfaceGuidance drove this vehicle on the server's last tick (tudursvehiclemod$isSurfaceGuided()). While true, GROUND_AUTOPILOT_THROTTLE_INPUT/-STEER_INPUT carry the guidance's inputs, read through getSyncedThrottleInput()/-SidewaysInput() on both sides exactly as for a ground route. */
+	private static final EntityDataAccessor<Boolean> SURFACE_GUIDED =
+			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.BOOLEAN);
 	/** The server's left/right input (setSyncedSidewaysInput()), for the clients not controlling the vehicle - see tudursvehiclemod$getVisualSidewaysInput(). */
 	private static final EntityDataAccessor<Float> SIDEWAYS_INPUT =
 			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.FLOAT);
@@ -2016,6 +2020,238 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 	/** See tudursvehiclemod$isFollowingGroundRoute()'s own doc - this is now just a thin wrapper over the synced GROUND_ROUTE_ACTIVE flag, kept as its own method for readability at call sites. */
 	public boolean tudursvehiclemod$isFollowingGroundRoute() {
 		return this.entityData.get(GROUND_ROUTE_ACTIVE);
+	}
+
+	/** Whether this vehicle's throttle/steering inputs come from an autopilot rather than a player right now: a Drone Center ground route or a SurfaceGuidance (both synced, so either side). The driven-vehicle physics run on those inputs exactly as on a player's. */
+	public boolean tudursvehiclemod$isAutopilotDriving() {
+		return this.entityData.get(GROUND_ROUTE_ACTIVE) || this.entityData.get(SURFACE_GUIDED);
+	}
+
+	// ------------------------------------------------------------------ this mod's own autopilots, for addons (who has the vehicle)
+
+	/** Which of this mod's own autopilots has a vehicle (tudursvehiclemod$getBuiltInAutopilot()). */
+	public enum BuiltInAutopilot {
+		/** None - the vehicle is free for a player, an addon's guidance or controller. */
+		NONE,
+		/** Linked to an active Drone Center: its orbit/waypoint flight, or for a surface vehicle the link itself (whose ground route may start at any time). */
+		DRONE_CENTER,
+		/** An aircraft flying as a Drone Center formation's wingman. */
+		DRONE_FORMATION,
+		/** An aircraft flying its Drone Center's landing route home. */
+		DRONE_LANDING,
+		/** A car, ship or submarine driving its Drone Center's ground route. */
+		GROUND_ROUTE,
+		/** A CAS aircraft (called in by a weapon) on its route. */
+		CAS_ROUTE,
+		/** An aircraft launched by a carrier (a CARRIER weapon), anywhere from launch to its landing glide. */
+		CARRIER,
+		/** A carrier-launched aircraft a player is flying from its carrier. */
+		CARRIER_PLAYER,
+		/** A Midget submarine (launched by a weapon) on its route. */
+		MIDGET_ROUTE
+	}
+
+	/** Which of this mod's own autopilots has this vehicle right now - NONE when none does. Server side (much of the state behind it is not synced). An addon checks this before steering a vehicle itself, and leaves one that isn't NONE to this mod. */
+	public BuiltInAutopilot tudursvehiclemod$getBuiltInAutopilot() {
+		if (this.entityData.get(GROUND_ROUTE_ACTIVE)) {
+			return BuiltInAutopilot.GROUND_ROUTE;
+		}
+		if (this.tudursvehiclemod$isDroneActive()) {
+			return BuiltInAutopilot.DRONE_CENTER;
+		}
+		return BuiltInAutopilot.NONE;
+	}
+
+	/** tudursvehiclemod$getBuiltInAutopilot() != NONE. Server side. */
+	public final boolean tudursvehiclemod$isOnBuiltInAutopilot() {
+		return this.tudursvehiclemod$getBuiltInAutopilot() != BuiltInAutopilot.NONE;
+	}
+
+	/** Whether this vehicle was launched by another one (a CAS/Carrier aircraft, a Midget) and belongs to it until it is recovered - its launcher keeps count of it (ammo comes back when it lands), so it is never released (tudursvehiclemod$releaseBuiltInAutopilot()) or taken over. Server side. */
+	public boolean tudursvehiclemod$isOwnedByMothership() {
+		return false;
+	}
+
+	/**
+	 * Ends this mod's own autopilot on this vehicle, so it carries on as an ordinary unmanned vehicle (its throttle spools down, an
+	 * aircraft glides, stalls and comes down) - for an addon that is done with a vehicle a Drone Center was flying. Ends the Drone
+	 * Center link (and switches the Drone Center itself off, if it is loaded, so it doesn't link the vehicle again next tick), its
+	 * ground route, an aircraft's landing route, formation place and combat lock. A vehicle owned by its launcher
+	 * (tudursvehiclemod$isOwnedByMothership()) is left as it is. Server side.
+	 *
+	 * @return whether no autopilot of this mod has the vehicle any more (false for one owned by its launcher, and for a wingman whose
+	 * Drone Center, if not loaded right now, links it again once it loads)
+	 */
+	public boolean tudursvehiclemod$releaseBuiltInAutopilot() {
+		if (this.level().isClientSide()) {
+			throw new IllegalStateException("releaseBuiltInAutopilot is server side only");
+		}
+		if (this.tudursvehiclemod$isOwnedByMothership()) {
+			return false;
+		}
+		this.tudursvehiclemod$releaseOwnAutopilotState();
+		return this.tudursvehiclemod$getBuiltInAutopilot() == BuiltInAutopilot.NONE;
+	}
+
+	/** tudursvehiclemod$releaseBuiltInAutopilot()'s own work, past its checks; AircraftEntity adds its own states. */
+	protected void tudursvehiclemod$releaseOwnAutopilotState() {
+		net.minecraft.core.BlockPos center = this.droneCenterPos;
+		if (center != null && this.level() instanceof ServerLevel serverLevel && serverLevel.isLoaded(center)
+				&& serverLevel.getBlockEntity(center) instanceof com.example.tudursvehiclemod.block.DroneCenterBlockEntity droneCenter) {
+			droneCenter.tudursvehiclemod$releaseBoundVehicle(serverLevel, this);
+		}
+		if (this.tudursvehiclemod$isDroneActive()) {
+			this.tudursvehiclemod$setDroneLink(null);
+		}
+		this.tudursvehiclemod$endGroundRoute();
+	}
+
+	// ------------------------------------------------------------------ guidance: an addon driving through the normal physics
+
+	/** Which kind of guidance a vehicle takes right now (tudursvehiclemod$getGuidanceKind()). */
+	public enum GuidanceKind {
+		/** None. */
+		NONE,
+		/** AircraftGuidance (AircraftEntity#tudursvehiclemod$setGuidance()): a fixed-wing aircraft, a VTOL in aircraft mode. */
+		FIXED_WING,
+		/** A helicopter, a VTOL in helicopter mode (not available yet). */
+		ROTORCRAFT,
+		/** SurfaceGuidance (tudursvehiclemod$setSurfaceGuidance()): a car, ship or submarine. */
+		SURFACE
+	}
+
+	/** Which kind of guidance this vehicle takes right now (a VTOL's changes with its mode). Either side. */
+	public GuidanceKind tudursvehiclemod$getGuidanceKind() {
+		return GuidanceKind.NONE;
+	}
+
+	/** Whether any guidance is installed (set, whether or not it is being asked right now) - an ExternalMotionController can't be installed alongside one. */
+	protected boolean tudursvehiclemod$hasGuidanceInstalled() {
+		return this.surfaceGuidance != null;
+	}
+
+	/** See SurfaceGuidance. Server side only; null = none. */
+	private SurfaceGuidance surfaceGuidance;
+
+	/** How many ticks' worth of turning a SurfaceGuidance's heading error is spread over: full steering lock while further off than that, then easing in - so it lines up without swinging past. */
+	private static final float SURFACE_GUIDANCE_STEER_LEAD_TICKS = 4f;
+	/** Heading errors under this (degrees) get no steering at all, so a vehicle on its heading doesn't twitch. */
+	private static final float SURFACE_GUIDANCE_STEER_DEADBAND = 0.5f;
+
+	/**
+	 * Installs (or with null removes) the SurfaceGuidance that drives this car, ship or submarine while it is unmanned. Server side
+	 * only - the clients follow the synced inputs. Not together with an ExternalMotionController (which replaces the physics this
+	 * drives through).
+	 *
+	 * @throws IllegalArgumentException for a vehicle that doesn't take one (tudursvehiclemod$getGuidanceKind() is not SURFACE)
+	 */
+	public void tudursvehiclemod$setSurfaceGuidance(SurfaceGuidance guidance) {
+		if (this.level().isClientSide()) {
+			throw new IllegalStateException("SurfaceGuidance is server side only");
+		}
+		if (guidance != null && this.tudursvehiclemod$getGuidanceKind() != GuidanceKind.SURFACE) {
+			throw new IllegalArgumentException("This vehicle doesn't take a SurfaceGuidance: " + this.getType());
+		}
+		if (guidance != null && this.externalMotionController != null) {
+			throw new IllegalStateException("SurfaceGuidance cannot be installed together with an ExternalMotionController");
+		}
+		this.surfaceGuidance = guidance;
+		if (guidance == null) {
+			this.tudursvehiclemod$endSurfaceGuidance();
+		}
+	}
+
+	public SurfaceGuidance tudursvehiclemod$getSurfaceGuidance() {
+		return this.surfaceGuidance;
+	}
+
+	/** Whether a SurfaceGuidance is driving this vehicle right now. Either side. */
+	public boolean tudursvehiclemod$isSurfaceGuided() {
+		return this.entityData.get(SURFACE_GUIDED);
+	}
+
+	/** The top speed at full throttle right now, for SurfaceGuidance.State (a submerged submarine overrides it with its dive speed). */
+	protected float tudursvehiclemod$guidanceMaxSpeed(VehicleDefinition def) {
+		return this.tudursvehiclemod$getEffectiveMaxSpeed();
+	}
+
+	/** How far (degrees) a full steering input turns this vehicle in a tick, for SurfaceGuidance's steering. */
+	protected float tudursvehiclemod$guidanceTurnRate(VehicleDefinition def) {
+		return this.tudursvehiclemod$getEffectiveTurnSpeed();
+	}
+
+	/** How far one tick of throttle input moves this vehicle's throttle (its W/S step), for SurfaceGuidance's throttle. */
+	protected float tudursvehiclemod$guidanceThrottleStep(VehicleDefinition def) {
+		return 0.02f * def.throttleUpDown().orElse(1.0f);
+	}
+
+	/**
+	 * Called by a car, ship or submarine at the top of its movement update, right after its ground route's: asks the installed
+	 * SurfaceGuidance (when it may drive - see SurfaceGuidance's doc) and turns its command into this tick's throttle and steering
+	 * inputs, synced, for the normal driven-vehicle physics to run on. Server side.
+	 */
+	protected void tudursvehiclemod$applySurfaceGuidanceInputs(VehicleDefinition def) {
+		if (this.level().isClientSide()) {
+			return;
+		}
+		SurfaceGuidance current = this.surfaceGuidance;
+		SurfaceGuidance.Command command = null;
+		if (current != null && !(this.getControllingPassenger() instanceof Player) && !this.tudursvehiclemod$isDestroyed()
+				&& !this.tudursvehiclemod$isSinking() && this.externalMotionController == null
+				&& this.tudursvehiclemod$getBuiltInAutopilot() == BuiltInAutopilot.NONE) {
+			float signedSpeed = this.tudursvehiclemod$getSignedForwardSpeed(this.getDeltaMovement());
+			float throttleCap = this.tudursvehiclemod$isEngineStopped() ? 0f : this.tudursvehiclemod$getEngineThrottleCap();
+			SurfaceGuidance.State state = new SurfaceGuidance.State(signedSpeed, this.tudursvehiclemod$guidanceMaxSpeed(def),
+					this.getThrottle(), throttleCap, this.onGround());
+			command = current.tudursvehiclemod$guide(this, state);
+		}
+		if (command == null) {
+			this.tudursvehiclemod$endSurfaceGuidance();
+			return;
+		}
+
+		float steer = 0f;
+		if (!Float.isNaN(command.yaw())) {
+			float yawError = Mth.wrapDegrees(command.yaw() - this.getYRot());
+			float turnRate = Math.max(0.05f, this.tudursvehiclemod$guidanceTurnRate(def));
+			if (Math.abs(yawError) >= SURFACE_GUIDANCE_STEER_DEADBAND) {
+				// A positive input turns towards lower yaw (yaw -= input x rate), and the other way while going backwards - as for a player.
+				steer = Mth.clamp(-yawError / (turnRate * SURFACE_GUIDANCE_STEER_LEAD_TICKS), -1f, 1f);
+				if (this.cruiseSpeed < 0f) {
+					steer = -steer;
+				}
+			}
+		}
+
+		float throttleNow = this.getThrottle();
+		float throttleInput = 0f;
+		if (!Float.isNaN(command.speed())) {
+			float target = Mth.clamp(command.speed(), Math.min(0f, def.reverseThrottle()), 1f);
+			// The throttle moves a fixed step a tick whatever the input's size (W/S keys): hold the key only while more than half a step off, so it settles instead of see-sawing.
+			float halfStep = this.tudursvehiclemod$guidanceThrottleStep(def) * 0.5f;
+			if (target > throttleNow + halfStep) {
+				throttleInput = 1f;
+			} else if (target < throttleNow - halfStep) {
+				throttleInput = -1f;
+			}
+		}
+
+		this.entityData.set(SURFACE_GUIDED, true);
+		this.entityData.set(GROUND_AUTOPILOT_THROTTLE_INPUT, throttleInput);
+		this.entityData.set(GROUND_AUTOPILOT_STEER_INPUT, steer);
+	}
+
+	/** Lets go of the inputs a SurfaceGuidance left (it stopped being asked, returned null, or was removed). The throttle itself is left where it is - from here the vehicle's unmanned handling spools it down. */
+	private void tudursvehiclemod$endSurfaceGuidance() {
+		if (!this.entityData.get(SURFACE_GUIDED)) {
+			return;
+		}
+		this.entityData.set(SURFACE_GUIDED, false);
+		if (!this.entityData.get(GROUND_ROUTE_ACTIVE)) {
+			// Shared with a ground route: only cleared when no route is using them.
+			this.entityData.set(GROUND_AUTOPILOT_THROTTLE_INPUT, 0f);
+			this.entityData.set(GROUND_AUTOPILOT_STEER_INPUT, 0f);
+		}
 	}
 
 	/** The single hook each surface vehicle type (Car/Ship/Submarine) calls at the very top of its own updateVehicleMovement(), resolves the linked Drone Center's own ground route and, if there is one, sets this tick's own synced steering/throttle inputs from it. Returns true if it actually did so - the caller then simply carries on into its own ordinary physics with those inputs already in place, exactly as if a player had pressed those keys. Returns false in every other case (not drone-active, no linked center, center not loaded, empty ground route), leaving inputs completely untouched so nothing changes for a vehicle that isn't running a ground route at all.
@@ -2219,6 +2455,9 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 
 	/** Installs (or with null removes) the external movement controller - see ExternalMotionController. */
 	public void tudursvehiclemod$setExternalMotionController(ExternalMotionController controller) {
+		if (controller != null && this.tudursvehiclemod$hasGuidanceInstalled()) {
+			throw new IllegalStateException("An ExternalMotionController cannot be installed while a guidance (AircraftGuidance/SurfaceGuidance) is installed");
+		}
 		this.externalMotionController = controller;
 		if (controller == null) {
 			this.externalMotionPacketSink = null;

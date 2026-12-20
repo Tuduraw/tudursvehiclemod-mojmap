@@ -96,7 +96,9 @@ public final class VehicleSpeedScaling {
 
 	/** The multiplier for vehicle, on its side: the server's own settings, or on a client what the server sent. */
 	public static float multiplier(Entity vehicle) {
-		float multiplier = settings(vehicle.level()).forType(vehicle.getType());
+		// Not for a carrier aircraft on its way down to its carrier: the approach is laid out for its own speed (AircraftEntity#tudursvehiclemod$isLandingOnCarrier()).
+		float multiplier = vehicle instanceof AircraftEntity aircraft && aircraft.tudursvehiclemod$isLandingOnCarrier()
+				? 1f : settings(vehicle.level()).forType(vehicle.getType());
 		// And the vehicle's own status effects (flooding, an engine failure - entity.status.VehicleStatusEffects), on both sides from its synced copy, so every speed calculation of it works from the lowered top speed.
 		if (vehicle instanceof AbstractVehicleEntity abstractVehicle) {
 			multiplier = Math.max(MIN, multiplier * abstractVehicle.tudursvehiclemod$getStatusSpeedMultiplier());

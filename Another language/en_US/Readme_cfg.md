@@ -393,6 +393,11 @@ with no restart.
   autopilot cruise speed) follow along by themselves.
 - Acceleration, turning and the rest of a vehicle's handling don't change,
   so at a higher multiplier a vehicle takes longer to reach its top speed.
+- A carrier-launched aircraft on its way back down to its carrier (flying
+  back, circling to wait its turn, the landing approach and the final glide)
+  doesn't use this multiplier (nor the per-type one): the approach is laid
+  out for the aircraft's own speed, and a raised multiplier would carry it
+  past the deck.
 - Vehicle movement is also worked out on each player's client, so the
   server sends this setting to every player on joining and whenever it
   changes.

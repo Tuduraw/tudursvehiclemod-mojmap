@@ -910,6 +910,46 @@ public class SubmarineEntity extends AbstractVehicleEntity implements FreeCamera
 		return def.diveMaxSpeed().map(speed -> VehicleSpeedScaling.scale(this, speed)).orElse(this.tudursvehiclemod$getEffectiveMaxSpeed() / 3f);
 	}
 
+	/** Driven through SurfaceGuidance (tudursvehiclemod$setSurfaceGuidance()). */
+	@Override
+	public GuidanceKind tudursvehiclemod$getGuidanceKind() {
+		return GuidanceKind.SURFACE;
+	}
+
+	/** A Midget on its route belongs to this mod's own autopilot. */
+	@Override
+	public BuiltInAutopilot tudursvehiclemod$getBuiltInAutopilot() {
+		if (this.tudursvehiclemod$isMidgetAutopilotActive()) {
+			return BuiltInAutopilot.MIDGET_ROUTE;
+		}
+		return super.tudursvehiclemod$getBuiltInAutopilot();
+	}
+
+	/** A Midget belongs to the vehicle that launched it until it is recovered. */
+	@Override
+	public boolean tudursvehiclemod$isOwnedByMothership() {
+		return this.midgetMothershipUuid != null || this.tudursvehiclemod$isMidgetAutopilotActive();
+	}
+
+	/** Submerged, a submarine's full throttle is its dive speed. */
+	@Override
+	protected float tudursvehiclemod$guidanceMaxSpeed(VehicleDefinition def) {
+		boolean surfaced = this.isHatchOpen() || !this.tudursvehiclemod$isHatchAnimationSettled();
+		return surfaced ? super.tudursvehiclemod$guidanceMaxSpeed(def) : this.tudursvehiclemod$getDiveMaxSpeed(def);
+	}
+
+	/** A submarine turns YAW_TURN_SPEED_MULTIPLIER times its turn speed a tick at full rudder. */
+	@Override
+	protected float tudursvehiclemod$guidanceTurnRate(VehicleDefinition def) {
+		return super.tudursvehiclemod$guidanceTurnRate(def) * YAW_TURN_SPEED_MULTIPLIER;
+	}
+
+	/** A submarine's W/S step (updateSubmarineThrottle()). */
+	@Override
+	protected float tudursvehiclemod$guidanceThrottleStep(VehicleDefinition def) {
+		return THROTTLE_STEP * def.throttleUpDown().orElse(1.0f);
+	}
+
 	@Override
 	protected void updateVehicleMovement(VehicleDefinition def) {
 		// A Midget's own autonomous route takes over movement ENTIRELY, bypassing every bit of the ordinary surfaced/diving physics below (hatch-state switching, the ascend/descend keys, roll lean, wake, broaching correction and all): it drives yaw/pitch/velocity directly from entity.MidgetNavigator's own decisions rather than threading autonomous control through the player-input plumbing those branches are built around.
@@ -929,12 +969,13 @@ public class SubmarineEntity extends AbstractVehicleEntity implements FreeCamera
 		this.midgetWasPlayerPiloted = playerPiloting;
 		// If this vehicle is currently following a Drone Center's own GROUND route, this sets this tick's own steering/throttle inputs from that route and then falls straight through into the ordinary physics below with those inputs already in place - deliberately NOT a separate movement path of its own (see AbstractVehicleEntity's own tudursvehiclemod$updateGroundWaypointAutopilot() doc for why driving inputs, rather than velocity, is what keeps this vehicle type's own part animation/roll/sound behavior working unchanged).
 		this.tudursvehiclemod$applyGroundWaypointAutopilotInputs(def);
+		this.tudursvehiclemod$applySurfaceGuidanceInputs(def);
 		// A sinking wreck's attitude and descent are driven entirely by AbstractVehicleEntity's own tudursvehiclemod$applySinkingMotion(), which already ran this tick. Returning here leaves that untouched - this vehicle's own buoyancy would otherwise spring it straight back to the surface and the wreck would never go under. move() is still applied so the descent actually happens.
 		if (this.tudursvehiclemod$isSinking()) {
 			this.move(net.minecraft.world.entity.MoverType.SELF, this.getDeltaMovement());
 			return;
 		}
-		if (this.getControllingPassenger() == null && !this.tudursvehiclemod$isFollowingGroundRoute() && this.level().isClientSide()) {
+		if (this.getControllingPassenger() == null && !this.tudursvehiclemod$isAutopilotDriving() && this.level().isClientSide()) {
 			// propellerRotation is a plain client-side field (not synced), advanced only by the ordinary physics further down, which this branch skips - so an unpiloted submarine that IS under way (a launched midget, driven by the server) never turned its propeller on the client. Turned here whenever the synced throttle says the boat is running, at the same rate as below; an ordinary unpiloted submarine sits at throttle 0 and stays still, as before.
 			this.prevPropellerRotation = this.propellerRotation;
 			if (Math.abs(this.getThrottle()) > 0f) {
@@ -976,7 +1017,7 @@ public class SubmarineEntity extends AbstractVehicleEntity implements FreeCamera
 
 		this.propellerRotation += 12f;
 		// Per the same direct report handled in Car/ShipEntity's own equivalent gates (see CarEntity's own doc there): a submarine following a Drone Center ground route counts as piloted for throttle purposes, otherwise this method's own unpiloted branch decays throttle to zero and discards the autopilot's own input entirely. Steering below already reads getSyncedSidewaysInput() unconditionally, so it needs no equivalent change.
-		float throttle = this.tudursvehiclemod$updateSubmarineThrottle(player != null || this.tudursvehiclemod$isFollowingGroundRoute());
+		float throttle = this.tudursvehiclemod$updateSubmarineThrottle(player != null || this.tudursvehiclemod$isAutopilotDriving());
 		// A real submarine's own rudder similarly
 		// needs some minimum speed to actually turn it effectively - see
 		// MovementStats's own pivot_turn_throttle doc / AbstractVehicleEntity's

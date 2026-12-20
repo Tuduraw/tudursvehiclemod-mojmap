@@ -185,16 +185,29 @@ public class CarEntity extends AbstractVehicleEntity {
 		return true;
 	}
 
+	/** Driven through SurfaceGuidance (tudursvehiclemod$setSurfaceGuidance()). */
+	@Override
+	public GuidanceKind tudursvehiclemod$getGuidanceKind() {
+		return GuidanceKind.SURFACE;
+	}
+
+	/** A car's W/S step (updateThrottle() below). */
+	@Override
+	protected float tudursvehiclemod$guidanceThrottleStep(VehicleDefinition def) {
+		return 0.03f * def.throttleUpDown().orElse(1.0f);
+	}
+
 	@Override
 	protected void updateVehicleMovement(VehicleDefinition def) {
 		// If this vehicle is currently following a Drone Center's own GROUND route, this sets this tick's own steering/throttle inputs from that route and then falls straight through into the ordinary physics below with those inputs already in place - deliberately NOT a separate movement path of its own (see AbstractVehicleEntity's own tudursvehiclemod$updateGroundWaypointAutopilot() doc for why driving inputs, rather than velocity, is what keeps this vehicle type's own part animation/roll/sound behavior working unchanged).
 		this.tudursvehiclemod$applyGroundWaypointAutopilotInputs(def);
+		this.tudursvehiclemod$applySurfaceGuidanceInputs(def);
 		// Same stand-down as the other water-capable types - a sinking wreck's motion is driven by AbstractVehicleEntity's own tudursvehiclemod$applySinkingMotion(), which already ran this tick. See ShipEntity's own equivalent guard.
 		if (this.tudursvehiclemod$isSinking()) {
 			this.move(net.minecraft.world.entity.MoverType.SELF, this.getDeltaMovement());
 			return;
 		}
-		if (this.getControllingPassenger() == null && !this.tudursvehiclemod$isFollowingGroundRoute() && this.level().isClientSide()) {
+		if (this.getControllingPassenger() == null && !this.tudursvehiclemod$isAutopilotDriving() && this.level().isClientSide()) {
 			// This line's original purpose (keeping crawler track animation from freezing) no longer applies - crawler tracks now use directly-measured motion, not cruiseSpeed. Still needed: pruneWakeTrailOnly()/updateWakeTrail() below still consume cruiseSpeed directly for wake trail correctness.
 			this.move(MoverType.SELF, this.getDeltaMovement());
 			// tudursvehiclemod$getActualForwardSpeed() must be called AFTER move() (see that method's own doc) - this.getX()/getZ() need to reflect this tick's own post-move position, not the pre-move position identical to lastTickX/lastTickZ.
@@ -237,7 +250,7 @@ public class CarEntity extends AbstractVehicleEntity {
 
 		Entity driver = getControllingPassenger();
 		// "HasDriver" gates the ONLY code path that actually reads this vehicle's own synced steering/throttle inputs - an unpiloted vehicle instead fell into the else branch far below, which force-decays throttle toward 0 (UNMANNED_THROTTLE_DECAY) and sets turnRate = 0 every single tick, discarding whatever the ground autopilot had just set. (The engine sound still followed the route's own speed because that reads the synced THROTTLE DataTracker field, which the autopilot's own setSyncedThrottleInput()->updateThrottle() chain was in fact updating correctly - only the actual MOVEMENT was being thrown away, which is exactly what the report described.) Following a ground route now takes this same piloted path: those inputs are already populated (see tudursvehiclemod$applyGroundWaypointAutopilotInputs() at the top of this method) and every piece of logic below reads them rather than the player object itself.
-		boolean followingGroundRoute = this.tudursvehiclemod$isFollowingGroundRoute();
+		boolean followingGroundRoute = this.tudursvehiclemod$isAutopilotDriving();
 		boolean hasDriver = driver instanceof Player || followingGroundRoute;
 		if (hasDriver) {
 			// Null while following a ground route with nobody aboard - safe because updateThrottle() below never actually dereferences this argument at all (it reads this.getSyncedThrottleInput() instead; see that method's own doc), and nothing else in this branch touches it.

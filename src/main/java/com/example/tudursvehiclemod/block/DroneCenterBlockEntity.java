@@ -661,6 +661,20 @@ public class DroneCenterBlockEntity extends BlockEntity implements MenuProvider,
 		this.setChanged();
 	}
 
+	/** Switches this center off at once for vehicle, if it is the vehicle this center flies - no landing first, wherever it is: an addon taking the vehicle back (AbstractVehicleEntity#tudursvehiclemod$releaseBuiltInAutopilot()). Lets go of the vehicle's link, the formation's wingmen and every chunk forced for it, as a manual switch-off on the ground does; an automatic switch-off's pending resume is dropped, so it doesn't come back on by itself. */
+	public void tudursvehiclemod$releaseBoundVehicle(ServerLevel world, com.example.tudursvehiclemod.entity.AbstractVehicleEntity vehicle) {
+		if (!vehicle.getUUID().equals(this.tudursvehiclemod$getBoundVehicleId()) || !this.active) {
+			return;
+		}
+		this.active = false;
+		this.pendingDeactivation = false;
+		this.autoDisabledPendingResupply = false;
+		this.setChanged();
+		this.tudursvehiclemod$releaseCurrentlyForcedChunk(world);
+		this.tudursvehiclemod$releaseFormationWingmen(world);
+		vehicle.tudursvehiclemod$setDroneLink(null, this.speedFraction, this.orbitAltitude, this.radiusMultiplier);
+	}
+
 	/** Externally-visible active state (e.g. what the config screen's own toggle button shows) - reflects the user's own last request immediately (shows "off" the instant they ask, even if the vehicle itself is still landing internally) rather than the internal active field, which deliberately lags behind until landing actually finishes (see that field's own doc). */
 	public boolean tudursvehiclemod$isActive() {
 		return this.active && !this.pendingDeactivation;

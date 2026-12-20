@@ -48,6 +48,8 @@ All of the following are genuinely extensible.
 | Add your own variables to HUD scripts | Register a listener with `HudVariableProvider.EVENT` |
 | Control a vehicle's position and attitude directly | Set a controller with `tudursvehiclemod$setExternalMotionController()` (it can give throttle, steering and aim too) |
 | Fly an unmanned aircraft along a route through its normal flight physics | Set an `AircraftGuidance` with `AircraftEntity`'s `tudursvehiclemod$setGuidance()` ("11. Controlling position and attitude from outside") |
+| Drive an unmanned car, ship or submarine along a route through its normal physics | Set a `SurfaceGuidance` with `tudursvehiclemod$setSurfaceGuidance()` ("11.") |
+| Check whether this mod's own autopilot is moving a vehicle, or end it | `tudursvehiclemod$getBuiltInAutopilot()`, `tudursvehiclemod$releaseBuiltInAutopilot()` ("11.") |
 | Keep some projectiles from damaging blocks | Register a listener on `VehicleProjectileEvents.ALLOW_BLOCK_DAMAGE` |
 | Make your own projectiles and explosions follow the server's damage and explosion multipliers | Use `DamageScaling.hitEntity()` and `DamageScaling.explode()` ("13. Other hooks") |
 | Replace a Drone Center's pilot | Override `tudursvehiclemod$createDummyPilot()` of `DroneCenterBlockEntity` |
@@ -831,7 +833,7 @@ aircraft.tudursvehiclemod$setGuidance(null);
 - **Start and end**: neither changes the attitude or speed; the aircraft carries on with its momentum, throttle
   and stall state. Once it ends, the aircraft behaves as any unmanned aircraft. A player who boards takes over
   from the throttle it had
-- It can't be set together with an `ExternalMotionController` (`IllegalStateException`), nor on the client
+- It can't be set together with an `ExternalMotionController` (`IllegalStateException`, whichever is set first), nor on the client
 - It isn't saved; set it again on a reloaded aircraft
 - `tudursvehiclemod$isGuided()` (either side) tells whether it is flying the aircraft right now
 
@@ -877,6 +879,88 @@ the ground too (straight ahead only - it doesn't turn on the ground).
 | `setSpeedFraction(float)` | Airspeed to hold (fraction of top speed, default 0.8) |
 | `setPitchLimits(float, float)` | Steepest climb and dive (degrees, default 20 and 30) |
 | `horizontalDistanceTo(AircraftEntity)` | Horizontal distance to the target point (for arrival checks) |
+
+### Driving a car, ship or submarine through its normal physics (SurfaceGuidance)
+
+Cars (`CarEntity`), ships (`ShipEntity`) and submarines (`SubmarineEntity`) take a `SurfaceGuidance`. Each tick it
+says which way to head and how much throttle to use; this mod turns that into the same inputs a player's W/S and
+A/D keys give (the mechanism a Drone Center ground route uses) and runs the vehicle's normal driven physics on them.
+
+```java
+SurfaceRouteGuidance guidance = new SurfaceRouteGuidance()
+        .setSpeedFraction(0.8f);        // 80% throttle
+guidance.driveTowards(waypoint);        // head for that point (only x and z are used)
+vehicle.tudursvehiclemod$setSurfaceGuidance(guidance);   // on the server
+
+if (guidance.horizontalDistanceTo(vehicle) < 8) {
+    guidance.driveTowards(nextWaypoint);
+}
+
+vehicle.tudursvehiclemod$setSurfaceGuidance(null);      // done
+```
+
+- **The physics are untouched**: how fast the throttle moves, the pause when switching between forward and
+  reverse, the pivot-turn limit, the slowdown uphill, crawler tracks' turning, fuel use (running dry stops the
+  engine), an engine failure's throttle cap (applied once), damage, fording, running aground and sinking all work
+  as they do for a player. There is no way to set the position, velocity or heading directly
+- **When the command is used**: on the server, with no player at the controls, the vehicle neither destroyed nor
+  sinking, no `ExternalMotionController`, and not on one of this mod's own autopilots (a Drone Center link or its
+  ground route, a Midget route). On any other tick the vehicle does what an unmanned vehicle always does (the
+  throttle spools down, the steering centres)
+- **Sync**: the inputs are synced and every client runs the vehicle on the same inputs (as for a ground route).
+  `tudursvehiclemod$isSurfaceGuided()` (either side) tells whether it is driving right now
+- **End**: removing it doesn't change the speed or throttle; the vehicle carries on as any unmanned vehicle (the
+  throttle spools down)
+- A submarine's depth (`Command`'s `depth`) isn't used yet (on the surface, or at its current depth, only)
+- `tudursvehiclemod$getGuidanceKind()` tells which kind a vehicle takes (`SURFACE`; aircraft `FIXED_WING`, a VTOL
+  `FIXED_WING` only in aircraft mode). Setting it on a vehicle that doesn't take it throws `IllegalArgumentException`
+- It can't be set together with an `ExternalMotionController` (`IllegalStateException`). It isn't saved
+
+| `Command` value | Meaning |
+|---|---|
+| `yaw` | Heading to steer for (degrees, the `getYRot()` convention). `NaN` drives straight on |
+| `speed` | Throttle to hold (fraction of top speed: 0 to 1 forward, negative in reverse down to `reverse_throttle`). `NaN` keeps the current one |
+| `depth` | A submarine's depth (reserved, not used yet; pass `NaN`) |
+
+`State` holds, as of the start of the tick: `speed` (along the heading, negative going backwards), `maxSpeed` (top
+speed at full throttle; a submerged submarine's dive speed), `throttle`, `throttleCap` (the most throttle the engine
+gives) and `onGround`.
+
+`SurfaceRouteGuidance` is the standard implementation: `driveTowards(Vec3)`, `setHeading(float)`,
+`setSpeedFraction(float)` (negative reverses; towards a point it backs up tail first), `setSharpTurnSpeedFraction(float)`
+(throttle in a turn sharper than 45 degrees, default 0.3) and `horizontalDistanceTo(AbstractVehicleEntity)`.
+
+### Checking or ending this mod's own autopilot
+
+Before an addon moves a vehicle, it can check that none of this mod's own autopilots is moving it (server side).
+
+```java
+if (vehicle.tudursvehiclemod$getBuiltInAutopilot() != AbstractVehicleEntity.BuiltInAutopilot.NONE) {
+    return;   // leave it to this mod
+}
+```
+
+| `BuiltInAutopilot` | Meaning |
+|---|---|
+| `NONE` | None |
+| `DRONE_CENTER` | Linked to a Drone Center (orbit/waypoint flight; for a car, ship or submarine, the link itself) |
+| `DRONE_FORMATION` | A wingman in a Drone Center formation |
+| `DRONE_LANDING` | Flying a Drone Center's landing route |
+| `GROUND_ROUTE` | Driving a Drone Center's ground route |
+| `CAS_ROUTE` | A CAS aircraft on its route |
+| `CARRIER` | A carrier-launched aircraft (from launch to its landing glide) |
+| `CARRIER_PLAYER` | A carrier-launched aircraft a player is flying from the carrier |
+| `MIDGET_ROUTE` | A Midget on its route |
+
+- `tudursvehiclemod$isOnBuiltInAutopilot()` is "not `NONE`"
+- `tudursvehiclemod$isOwnedByMothership()`: whether the vehicle belongs to what launched it until recovered (a CAS
+  aircraft, a carrier-launched aircraft, a Midget). Ammo comes back when it is recovered, so addons should leave these alone
+- `tudursvehiclemod$releaseBuiltInAutopilot()`: ends the Drone Center autopilots so the vehicle carries on as an
+  ordinary unmanned one (the throttle spools down; an aircraft glides, stalls and comes down)
+  - Unlinks the Drone Center and, if it is loaded, switches it off (no landing first). Also ends a ground route,
+    landing route, formation place and combat lock
+  - Leaves a vehicle owned by its launcher (above) alone and returns `false`
+  - Returns whether no autopilot is left. A Drone Center that isn't loaded can link the vehicle again once it loads
 
 ---
 

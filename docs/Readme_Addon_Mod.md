@@ -48,6 +48,8 @@
 | HUDスクリプトに独自の変数を追加 | `HudVariableProvider.EVENT`にリスナーを登録する |
 | 機体の位置・姿勢を外部から直接制御 | `tudursvehiclemod$setExternalMotionController()`でコントローラーを設定(スロットル・操舵・照準も指定可) |
 | 無人の航空機を通常の飛行物理のまま経路に沿って飛ばす | `AircraftEntity`の`tudursvehiclemod$setGuidance()`で`AircraftGuidance`を設定(「11. 外部から位置と姿勢を制御する」) |
+| 無人の車両・船・潜水艦を通常の物理のまま経路に沿って走らせる | `tudursvehiclemod$setSurfaceGuidance()`で`SurfaceGuidance`を設定(「11.」) |
+| このMOD自身の自動操縦が機体を動かしているか確認する・終わらせる | `tudursvehiclemod$getBuiltInAutopilot()`・`tudursvehiclemod$releaseBuiltInAutopilot()`(「11.」) |
 | 弾のブロック破壊を条件付きで無効にする | `VehicleProjectileEvents.ALLOW_BLOCK_DAMAGE`にリスナーを登録する |
 | 独自の弾・爆発をサーバーのダメージ・爆発の倍率に従わせる | `DamageScaling.hitEntity()`・`DamageScaling.explode()`を使う(「13. そのほかのフック」) |
 | ドローンセンターのパイロットを差し替える | `DroneCenterBlockEntity`の`tudursvehiclemod$createDummyPilot()`をオーバーライド |
@@ -821,7 +823,7 @@ aircraft.tudursvehiclemod$setGuidance(null);
 - **開始・終了**: 開始時も終了時も姿勢や速度は切り替わらず、その時点の運動量・スロットル・
   失速状態のまま続きます。終了すると通常の無人機の動作に戻ります。プレイヤーが乗り込めば
   そのときのスロットルから操縦を引き継ぎます
-- `ExternalMotionController`と同時には設定できません(`IllegalStateException`)。クライアント側で
+- `ExternalMotionController`と同時には設定できません(`IllegalStateException`。どちらを先に設定しても同じです)。クライアント側で
   設定しても例外になります
 - 保存されません。再読み込みされた機体には設定し直してください
 - 指示しているかどうかは`tudursvehiclemod$isGuided()`(両側)で確認できます
@@ -867,6 +869,89 @@ aircraft.tudursvehiclemod$setGuidance((plane, state) -> {
 | `setSpeedFraction(float)` | 保つ対気速度(最高速度に対する割合、既定0.8) |
 | `setPitchLimits(float, float)` | 上昇・降下の最大角(度、既定20・30) |
 | `horizontalDistanceTo(AircraftEntity)` | 目標点までの水平距離(到達判定用) |
+
+### 車両・船・潜水艦を通常の物理のまま走らせる(SurfaceGuidance)
+
+車両(`CarEntity`)・船(`ShipEntity`)・潜水艦(`SubmarineEntity`)には`SurfaceGuidance`を使います。
+毎tick「どちらへ向かい、スロットルをどれだけにするか」を指示すると、本体がそれを
+プレイヤーのW/S・A/Dキーと同じ入力(Drone Centerの地上ルートと同じ仕組み)に変換し、
+通常の操縦時の物理で動かします。
+
+```java
+SurfaceRouteGuidance guidance = new SurfaceRouteGuidance()
+        .setSpeedFraction(0.8f);        // スロットル80%
+guidance.driveTowards(waypoint);        // その点へ向かう(x・zだけを使います)
+vehicle.tudursvehiclemod$setSurfaceGuidance(guidance);   // サーバー側で設定
+
+if (guidance.horizontalDistanceTo(vehicle) < 8) {
+    guidance.driveTowards(nextWaypoint);
+}
+
+vehicle.tudursvehiclemod$setSurfaceGuidance(null);      // 終了
+```
+
+- **物理はそのまま**: スロットルの増減の速さ、前進と後進の切り替え時の一時停止、超信地旋回の制限、
+  上り坂での減速、履帯の旋回、燃料消費(燃料切れでエンジン停止)、エンジン故障によるスロットル上限
+  (1回だけ適用)、損傷、渡河・座礁・沈没は、プレイヤーが操縦するときと同じに動きます。
+  位置・速度・向きを直接設定する手段はありません
+- **指示が使われる条件**: サーバー側で、プレイヤーが操縦しておらず、破壊・沈没しておらず、
+  `ExternalMotionController`がなく、このMOD自身の自動操縦(Drone Centerとのリンクや地上ルート、
+  Midgetの航路)にも入っていないとき。条件を満たさないtickは、通常の無人車両の動作
+  (スロットルが下がり、操舵が中立に戻る)になります
+- **同期**: 入力は同期され、各クライアントも同じ入力で同じ処理を行います(地上ルートと同じ)。
+  `tudursvehiclemod$isSurfaceGuided()`(両側)で指示中かどうかを確認できます
+- **終了**: 解除しても速度やスロットルは切り替わらず、そこから通常の無人車両の動作
+  (スロットルが徐々に下がる)に移ります
+- 潜水艦の深度(`Command`の`depth`)はまだ使われません(水上・現在の深度のままの航行のみ)
+- 対応する車種は`tudursvehiclemod$getGuidanceKind()`で確認できます(`SURFACE`。航空機は`FIXED_WING`、
+  VTOLは飛行機モードのときだけ`FIXED_WING`)。対応しない車種に設定すると`IllegalArgumentException`です
+- `ExternalMotionController`と同時には設定できません(`IllegalStateException`)。保存されません
+
+| `Command`の値 | 内容 |
+|---|---|
+| `yaw` | 目標の向き(度、`getYRot()`と同じ規約)。`NaN`で直進(操舵しない) |
+| `speed` | 保つスロットル(最高速度に対する割合。0〜1が前進、負が後進で`reverse_throttle`まで)。`NaN`で現在の値 |
+| `depth` | 潜水艦の深度(予約。現在は使われないため`NaN`) |
+
+`State`には、そのtick開始時点の`speed`(向きに沿った速度、後進中は負)・`maxSpeed`(全開時の最高速度。
+潜航中の潜水艦は潜航速度)・`throttle`・`throttleCap`(エンジンが出せる最大スロットル)・`onGround`が入ります。
+
+`SurfaceRouteGuidance`は標準の実装です。`driveTowards(Vec3)`・`setHeading(float)`・`setSpeedFraction(float)`
+(負で後進。目標点へは車体の後ろを向けて下がります)・`setSharpTurnSpeedFraction(float)`
+(45°を超える旋回中のスロットル、既定0.3)・`horizontalDistanceTo(AbstractVehicleEntity)`があります。
+
+### このMOD自身の自動操縦を確認する・終わらせる
+
+アドオンが機体を動かす前に、このMOD自身の自動操縦が動かしていないかを確認できます(サーバー側)。
+
+```java
+if (vehicle.tudursvehiclemod$getBuiltInAutopilot() != AbstractVehicleEntity.BuiltInAutopilot.NONE) {
+    return;   // このMODに任せる
+}
+```
+
+| `BuiltInAutopilot` | 内容 |
+|---|---|
+| `NONE` | なし |
+| `DRONE_CENTER` | Drone Centerとリンク中(周回・ウェイポイント飛行。車両・船・潜水艦はリンクそのもの) |
+| `DRONE_FORMATION` | Drone Centerの編隊の僚機 |
+| `DRONE_LANDING` | Drone Centerへの着陸ルートを飛行中 |
+| `GROUND_ROUTE` | Drone Centerの地上ルートを走行中 |
+| `CAS_ROUTE` | CAS機のルートを飛行中 |
+| `CARRIER` | 艦載機(発艦から着艦の滑空まで) |
+| `CARRIER_PLAYER` | プレイヤーが母艦から操縦している艦載機 |
+| `MIDGET_ROUTE` | Midgetの航路を航行中 |
+
+- `tudursvehiclemod$isOnBuiltInAutopilot()`は`NONE`以外かどうかです
+- `tudursvehiclemod$isOwnedByMothership()`: CAS機・艦載機・Midgetのように、発進させた側が回収まで
+  管理している機体かどうか。弾数の回復などに関わるため、アドオンは引き取らないでください
+- `tudursvehiclemod$releaseBuiltInAutopilot()`: Drone Center系の自動操縦を終わらせ、通常の無人機として
+  動くようにします(スロットルが下がり、航空機は滑空・失速して降下します)
+  - Drone Centerとのリンクを切り、そのDrone Centerが読み込まれていれば無効にします(着陸はさせません)。
+    地上ルート・着陸ルート・編隊・戦闘ロックも終わらせます
+  - 発進させた側が管理している機体(上記)は変更せず`false`を返します
+  - 戻り値は、自動操縦が残っていないかどうかです。読み込まれていないDrone Centerは、読み込まれたときに
+    再びリンクすることがあります
 
 ---
 

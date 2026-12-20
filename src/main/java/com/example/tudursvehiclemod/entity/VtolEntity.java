@@ -87,6 +87,12 @@ public class VtolEntity extends AircraftEntity {
 		return this.entityData.get(HELICOPTER_MODE);
 	}
 
+	/** An AircraftGuidance only in aircraft mode; none in helicopter mode or a transition (an installed one waits for aircraft mode). */
+	@Override
+	public GuidanceKind tudursvehiclemod$getGuidanceKind() {
+		return isHelicopterMode() || isTransitioning() ? GuidanceKind.NONE : GuidanceKind.FIXED_WING;
+	}
+
 	/** This class previously never overrode this at all, so it always inherited AircraftEntity's own aircraft-tuned rate (turnSpeed() * a multiplier) even in helicopter mode - where PlayerLookRateMixin's own client-side view clamping (see that class's own doc) actually reads THIS pair of methods (not the aircraft-style path, since usesAircraftStyleOrientation() already returns false in helicopter mode) to limit how fast the pilot's own camera can move. Matches HelicopterEntity's own approach while actually in helicopter mode; aircraft mode keeps the inherited (super) rate unchanged. */
 	@Override
 	public float getYawFollowRateDegrees() {

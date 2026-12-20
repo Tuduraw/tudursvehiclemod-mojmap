@@ -51,6 +51,9 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 	/** Whether an AircraftGuidance flew this aircraft on the server's last tick (tudursvehiclemod$isGuided()). Synced so a client treats it as throttle-driven too, and keeps the server's throttle instead of spooling it down as for an unmanned aircraft. */
 	private static final EntityDataAccessor<Boolean> GUIDED =
 			SynchedEntityData.defineId(AircraftEntity.class, EntityDataSerializers.BOOLEAN);
+	/** Whether this carrier-launched aircraft is on its way down to its carrier (tudursvehiclemod$isLandingOnCarrier()). Synced so both sides leave the server's vehicle speed multiplier out of its speeds alike. */
+	private static final EntityDataAccessor<Boolean> CARRIER_LANDING =
+			SynchedEntityData.defineId(AircraftEntity.class, EntityDataSerializers.BOOLEAN);
 
 	/** The highest throttle in standby mode. */
 	public static final float STANDBY_MAX_THROTTLE = 0.3f;
@@ -287,6 +290,7 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 		builder.define(STANDBY, false);
 		builder.define(CRASH_STATE, 0);
 		builder.define(GUIDED, false);
+		builder.define(CARRIER_LANDING, false);
 	}
 
 	/** See AircraftGuidance. Server side only; null (the default) = none. */
@@ -328,10 +332,54 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 				|| (this.tudursvehiclemod$getExternalMotionController() == null && this.tudursvehiclemod$isGuided());
 	}
 
-	/** Whether one of this mod's own autopilots has this aircraft (a CAS/Carrier route or glide, a Drone Center link or its formation flight, a player flying a Carrier aircraft) - an AircraftGuidance gives way to them. */
-	private boolean tudursvehiclemod$isOnBuiltInAutopilot() {
-		return this.casWaypointOverride != null || this.droneLandingCenter != null
-				|| this.tudursvehiclemod$isUsingRampedAutopilotThrottle() || this.tudursvehiclemod$isCarrierPlayerControlled();
+	/** Which of this mod's own autopilots has this aircraft (see BuiltInAutopilot) - an AircraftGuidance gives way to any of them. */
+	@Override
+	public BuiltInAutopilot tudursvehiclemod$getBuiltInAutopilot() {
+		if (this.tudursvehiclemod$isCarrierPlayerControlled()) {
+			return BuiltInAutopilot.CARRIER_PLAYER;
+		}
+		if (this.carrierMothershipUuid != null || this.carrierGlideMinSpeed > 0f) {
+			return BuiltInAutopilot.CARRIER;
+		}
+		if (this.casWaypointOverride != null) {
+			return BuiltInAutopilot.CAS_ROUTE;
+		}
+		if (this.droneLandingCenter != null) {
+			return BuiltInAutopilot.DRONE_LANDING;
+		}
+		if (this.droneFormationLeaderUuid != null) {
+			return BuiltInAutopilot.DRONE_FORMATION;
+		}
+		return super.tudursvehiclemod$getBuiltInAutopilot();
+	}
+
+	/** A CAS aircraft, and one launched by a carrier, belong to what called/launched them until recovered. */
+	@Override
+	public boolean tudursvehiclemod$isOwnedByMothership() {
+		return this.carrierMothershipUuid != null || this.casWaypointOverride != null;
+	}
+
+	/** Also ends a Drone Center landing route (where it is - no landing), the formation place and the combat lock. */
+	@Override
+	protected void tudursvehiclemod$releaseOwnAutopilotState() {
+		super.tudursvehiclemod$releaseOwnAutopilotState();
+		this.droneLandingCenter = null;
+		this.droneLandingHomePoint = null;
+		this.droneLandingViaPoint = null;
+		this.droneLandingReachedViaPoint = false;
+		this.droneFormationLeaderUuid = null;
+		this.tudursvehiclemod$releaseDroneCombatLock();
+	}
+
+	/** An AircraftGuidance flies a fixed-wing aircraft (a VTOL only in aircraft mode - VtolEntity). */
+	@Override
+	public GuidanceKind tudursvehiclemod$getGuidanceKind() {
+		return GuidanceKind.FIXED_WING;
+	}
+
+	@Override
+	protected boolean tudursvehiclemod$hasGuidanceInstalled() {
+		return super.tudursvehiclemod$hasGuidanceInstalled() || this.guidance != null;
 	}
 
 	/** This tick's command from the installed AircraftGuidance, or null when it doesn't fly the aircraft this tick (see AircraftGuidance's doc for when). Server side. */
@@ -2077,6 +2125,60 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 		this.droneFormationLeaderUuid = null;
 	}
 
+	/**
+	 * Whether this carrier-launched aircraft is on its way down to its carrier: flying back to it, waiting its turn to land, on the
+	 * landing waypoints or in the final glide. Its speeds then leave out the server's vehicle speed multiplier (VehicleSpeedScaling):
+	 * the approach - its legs, arrival radii, deceleration and the glide's floor - is laid out for the aircraft's own speed, and a
+	 * raised multiplier would carry it past the deck. Either side.
+	 */
+	public boolean tudursvehiclemod$isLandingOnCarrier() {
+		return this.entityData.get(CARRIER_LANDING);
+	}
+
+	/** How long (ticks) the glide's carrier may be missing before the glide gives up on it. Long enough for the carrier's chunk to load back in. */
+	private static final int CARRIER_GLIDE_ORPHAN_TICKS = 100;
+	/** Beyond this horizontal distance (blocks) from its carrier, an aircraft on the ground or water is not on that carrier's deck. */
+	private static final double CARRIER_GLIDE_AWAY_DISTANCE = 192.0;
+	/** Ticks the glide's carrier has been missing in a row (server side, not saved). */
+	private int carrierGlideOrphanTicks;
+
+	/**
+	 * The final glide's speed floor (carrierGlideMinSpeed) keeps the aircraft moving until its carrier recovers it - which also took it
+	 * away when that never happened: an aircraft that came down somewhere other than its carrier, or lost its carrier, was pushed
+	 * along at the floor for good (and counted as on an autopilot of this mod for good). Ends the glide once it can't end on the
+	 * carrier any more - destroyed, the carrier gone for CARRIER_GLIDE_ORPHAN_TICKS, or down on the ground or water further than
+	 * CARRIER_GLIDE_AWAY_DISTANCE from it - and the aircraft carries on as any unmanned aircraft. Server side.
+	 */
+	private void tudursvehiclemod$checkCarrierGlideStillHeadingHome() {
+		if (!(this.level() instanceof ServerLevel serverLevel)) {
+			return;
+		}
+		if (this.tudursvehiclemod$isDestroyed()) {
+			this.tudursvehiclemod$endCarrierGlide();
+			return;
+		}
+		Entity carrier = this.carrierMothershipUuid == null ? null : serverLevel.getEntity(this.carrierMothershipUuid);
+		if (!(carrier instanceof AbstractVehicleEntity) || carrier.isRemoved()) {
+			if (++this.carrierGlideOrphanTicks > CARRIER_GLIDE_ORPHAN_TICKS) {
+				this.tudursvehiclemod$endCarrierGlide();
+			}
+			return;
+		}
+		this.carrierGlideOrphanTicks = 0;
+		if (this.surfacedState) {
+			double dx = carrier.getX() - this.getX();
+			double dz = carrier.getZ() - this.getZ();
+			if (dx * dx + dz * dz > CARRIER_GLIDE_AWAY_DISTANCE * CARRIER_GLIDE_AWAY_DISTANCE) {
+				this.tudursvehiclemod$endCarrierGlide();
+			}
+		}
+	}
+
+	private void tudursvehiclemod$endCarrierGlide() {
+		this.carrierGlideMinSpeed = 0f;
+		this.carrierGlideOrphanTicks = 0;
+	}
+
 	/** A landing waypoint's own speed% as a throttle fraction; CARRIER_LANDING_CRUISE_SPEED_FRACTION (the old fixed 30%) only for a value that is not positive (0 or negative in the speed% column), so a bad entry cannot stall the approach; values above 100% are capped at full throttle. CarrierLaunchWaypoint's own parser does not bound the speed% column itself, which is why both ends are handled here. */
 	private static float tudursvehiclemod$landingSpeedFraction(com.example.tudursvehiclemod.asset.CarrierLaunchWaypoint waypoint) {
 		float fraction = waypoint.speedFraction();
@@ -3731,6 +3833,10 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 		super.tick();
 		if (!this.level().isClientSide()) {
 			// Published after the movement update, which is not reached at all in some states (a VTOL in helicopter mode, a transition) - so the flag also drops there.
+			this.entityData.set(CARRIER_LANDING, this.carrierReturning || this.carrierWaitingToLand || this.carrierGlideMinSpeed > 0f);
+			if (this.carrierGlideMinSpeed > 0f) {
+				this.tudursvehiclemod$checkCarrierGlideStillHeadingHome();
+			}
 			boolean wasGuided = this.entityData.get(GUIDED);
 			this.entityData.set(GUIDED, this.guidedThisTick);
 			if (wasGuided && !this.guidedThisTick && !(this.getControllingPassenger() instanceof Player)) {
