@@ -48,6 +48,9 @@
 | HUDスクリプトに独自の変数を追加 | `HudVariableProvider.EVENT`にリスナーを登録する |
 | 機体の位置・姿勢を外部から直接制御 | `tudursvehiclemod$setExternalMotionController()`でコントローラーを設定(スロットル・操舵・照準も指定可) |
 | 無人の航空機を通常の飛行物理のまま経路に沿って飛ばす | `AircraftEntity`の`tudursvehiclemod$setGuidance()`で`AircraftGuidance`を設定(「11. 外部から位置と姿勢を制御する」) |
+| 航空機を飛行中の状態で生成する | `AircraftEntity`の`tudursvehiclemod$startInFlight()`(「11.」) |
+| 無人のヘリコプターを通常の物理のまま飛ばす | `tudursvehiclemod$setRotorcraftGuidance()`で`RotorcraftGuidance`を設定(「11.」) |
+| 座席の銃座を照準する(機体の移動とは独立) | `tudursvehiclemod$setSeatAim()`で`SeatAimProvider`を登録(「11.」) |
 | 無人の車両・船・潜水艦を通常の物理のまま経路に沿って走らせる | `tudursvehiclemod$setSurfaceGuidance()`で`SurfaceGuidance`を設定(「11.」) |
 | このMOD自身の自動操縦が機体を動かしているか確認する・終わらせる | `tudursvehiclemod$getBuiltInAutopilot()`・`tudursvehiclemod$releaseBuiltInAutopilot()`(「11.」) |
 | 弾のブロック破壊を条件付きで無効にする | `VehicleProjectileEvents.ALLOW_BLOCK_DAMAGE`にリスナーを登録する |
@@ -870,6 +873,71 @@ aircraft.tudursvehiclemod$setGuidance((plane, state) -> {
 | `setPitchLimits(float, float)` | 上昇・降下の最大角(度、既定20・30) |
 | `horizontalDistanceTo(AircraftEntity)` | 目標点までの水平距離(到達判定用) |
 
+### 飛行中の状態で航空機を生成する(startInFlight)
+
+生成したばかりの航空機は、地面に置かれたものとして最初の3秒間その場で姿勢を整えます。空中に
+生成すると、この間は前進せずに落下し、`AircraftGuidance`の指示も反映されません。空中から
+始める機体は、生成時に`startInFlight()`を呼びます。
+
+```java
+aircraft.snapTo(x, y, z, yaw, 0f);
+aircraft.tudursvehiclemod$fillAllWeaponAmmoAndFuel();   // 先に燃料を入れる
+aircraft.tudursvehiclemod$setGuidance(guidance);
+aircraft.tudursvehiclemod$startInFlight(0.8f);          // 最高速度の80%で飛行中の状態にする
+level.addFreshEntity(aircraft);
+```
+
+- 機首方位へ水平に、指定した割合の速度とスロットル、脚を格納した状態で始まり、最初のtickから
+  通常の飛行物理と`AircraftGuidance`が働きます
+- VTOLは遷移を挟まず、飛行機モードで始まります
+- サーバー側で1回だけ、機体定義・位置・向き・燃料を設定した後に呼びます(ワールドへの追加の前後
+  どちらでも可)。燃料が空だとスロットルは0になります
+- `stall_speed`を下回る割合を指定すると、通常どおり失速します
+- 飛行中に保存された航空機は、再読み込み後もそのまま飛び続けます(呼び直しは不要)。
+  `AircraftGuidance`は保存されないため、設定し直してください
+
+### ヘリコプターを通常の物理のまま飛ばす(RotorcraftGuidance)
+
+ヘリコプター(`HelicopterEntity`)と、ヘリモードのVTOLには`RotorcraftGuidance`を使います。
+毎tick「どちらを向き、どの方向へどれだけの速さで動き、上昇・降下するか」を指示します。
+
+```java
+HoverRouteGuidance guidance = new HoverRouteGuidance()
+        .setSpeedFraction(0.8f)
+        .flyTo(waypoint);               // その点へ飛び、その高さでホバリング
+vehicle.tudursvehiclemod$setRotorcraftGuidance(guidance);   // サーバー側で設定
+
+guidance.land();                        // その場に着陸
+vehicle.tudursvehiclemod$setRotorcraftGuidance(null);       // 終了
+```
+
+- **物理はそのまま**: 揚力の増減の速さ、進行方向への傾き、加速、急バンクでの揚力低下、接地中は
+  動けないこと、燃料消費、エンジン故障による揚力の上限、着水・衝突・損傷は、プレイヤーが
+  操縦するときと同じに動きます
+- **指示が使われる条件**: サーバー側で、プレイヤーが操縦しておらず、破壊・墜落・着水不時着しておらず、
+  `ExternalMotionController`も、このMOD自身の自動操縦も働いていないとき。VTOLはヘリモードのときだけで、
+  遷移中は使われません。条件を満たさないtickは、通常の無人機の動作(水平に戻り、ゆっくり降下)になります
+- **旋回の速さ**: 1tickに`turn_speed`の3倍までです(プレイヤーは視点の速さで回ります)
+- VTOLには`AircraftGuidance`と両方を設定でき、そのときのモードに合う方が使われます。
+  モードの切り替えは行いません
+- `ExternalMotionController`と同時には設定できません。保存されません。指示中かどうかは
+  `tudursvehiclemod$isRotorcraftGuided()`(両側)で確認できます
+
+| `Command`の値 | 内容 |
+|---|---|
+| `yaw` | 目標の向き(度、`getYRot()`と同じ規約)。`NaN`で現在の向き |
+| `forward` | 前進速度(最高速度に対する割合、-1〜1)。後退は`reverse_throttle`まで(既定では後退できません) |
+| `right` | 右への速度(同上、負で左) |
+| `climb` | 上昇率(最大上昇率に対する割合、-1〜1)。`0`か`NaN`で高度を保つ |
+
+`State`には`grounded`・`forwardSpeed`・`rightSpeed`・`verticalSpeed`・`maxSpeed`(VTOLはホバリング時の速度)・
+`maxClimbSpeed`・`lift`(現在の揚力。-1でなし、0で釣り合い、1で最大)・`throttleCap`(0.5未満では
+ホバリングできません)が入ります。
+
+`HoverRouteGuidance`は標準の実装です。`flyTo(Vec3)`(`null`でその場にホバリング)・`setAltitude(double)`・
+`setHeading(float)`(`NaN`で進む方向を向く)・`setSpeedFraction(float)`・`land()`・
+`horizontalDistanceTo(AbstractVehicleEntity)`があり、目標点の手前で減速して止まります。
+
 ### 車両・船・潜水艦を通常の物理のまま走らせる(SurfaceGuidance)
 
 車両(`CarEntity`)・船(`ShipEntity`)・潜水艦(`SubmarineEntity`)には`SurfaceGuidance`を使います。
@@ -902,23 +970,55 @@ vehicle.tudursvehiclemod$setSurfaceGuidance(null);      // 終了
   `tudursvehiclemod$isSurfaceGuided()`(両側)で指示中かどうかを確認できます
 - **終了**: 解除しても速度やスロットルは切り替わらず、そこから通常の無人車両の動作
   (スロットルが徐々に下がる)に移ります
-- 潜水艦の深度(`Command`の`depth`)はまだ使われません(水上・現在の深度のままの航行のみ)
+- **潜水艦の深度**: `depth`を指定すると、ハッチを閉じて潜航し、バラスト(毎秒4ブロックまで)と、
+  前進中は最大15°のピッチでその深度へ向かい、停止中も深度を保ちます。`0`以下で浮上し、水面で
+  ハッチを開けます。潜航ダメージ(`submerged_damage_height`)は通常どおり受けます
 - 対応する車種は`tudursvehiclemod$getGuidanceKind()`で確認できます(`SURFACE`。航空機は`FIXED_WING`、
-  VTOLは飛行機モードのときだけ`FIXED_WING`)。対応しない車種に設定すると`IllegalArgumentException`です
+  ヘリコプターは`ROTORCRAFT`、VTOLはモードに応じてどちらか、遷移中は`NONE`)。対応しない車種に設定すると`IllegalArgumentException`です
 - `ExternalMotionController`と同時には設定できません(`IllegalStateException`)。保存されません
 
 | `Command`の値 | 内容 |
 |---|---|
 | `yaw` | 目標の向き(度、`getYRot()`と同じ規約)。`NaN`で直進(操舵しない) |
 | `speed` | 保つスロットル(最高速度に対する割合。0〜1が前進、負が後進で`reverse_throttle`まで)。`NaN`で現在の値 |
-| `depth` | 潜水艦の深度(予約。現在は使われないため`NaN`) |
+| `depth` | 潜水艦の目標深度(水面から機体の位置までのブロック数。`0`以下で浮上)。`NaN`で指示しない。車両・船では無視 |
 
 `State`には、そのtick開始時点の`speed`(向きに沿った速度、後進中は負)・`maxSpeed`(全開時の最高速度。
-潜航中の潜水艦は潜航速度)・`throttle`・`throttleCap`(エンジンが出せる最大スロットル)・`onGround`が入ります。
+潜航中の潜水艦は潜航速度)・`throttle`・`throttleCap`(エンジンが出せる最大スロットル)・`onGround`・
+`depth`(潜水艦の現在の深度)・`safeDepth`(潜航ダメージを受け始める深度)が入ります。
 
 `SurfaceRouteGuidance`は標準の実装です。`driveTowards(Vec3)`・`setHeading(float)`・`setSpeedFraction(float)`
 (負で後進。目標点へは車体の後ろを向けて下がります)・`setSharpTurnSpeedFraction(float)`
-(45°を超える旋回中のスロットル、既定0.3)・`horizontalDistanceTo(AbstractVehicleEntity)`があります。
+(45°を超える旋回中のスロットル、既定0.3)・`setDepth(float)`(潜水艦の深度。前方の海底や障害物を避けて浅くし、越えたら戻ります。`safeDepth`より
+深くは潜りません)・`horizontalDistanceTo(AbstractVehicleEntity)`があります。
+
+### 座席の銃座を照準する(SeatAimProvider)
+
+`SeatAimProvider`を座席に登録すると、機体の移動とは独立に、その座席の銃座の向きを指示できます。
+どのガイダンスとも、このMOD自身の自動操縦とも併用できます。
+
+```java
+WeaponDefinition gun = vehicle.getDefinition().weapons().get(weaponIndex);
+SeatAimProvider aim = (v, seat) -> v.tudursvehiclemod$aimAt(gun, targetPoint);   // nullなら乗員の視線のまま
+vehicle.tudursvehiclemod$setSeatAim(seatIndex, aim);     // サーバー側。他の供給者がいれば何もせずfalse
+
+if (vehicle.tudursvehiclemod$canAimAt(gun, targetPoint)) {
+    vehicle.tudursvehiclemod$tryFireWeaponAt(weaponIndex, targetPoint);
+}
+
+vehicle.tudursvehiclemod$clearSeatAim(seatIndex, aim);   // 自分が登録したものだけを外す
+```
+
+- サーバーで1tickに1回、機体の移動の後・砲塔が動く前に呼ばれます。その座席にプレイヤー以外の乗員が
+  いるときだけで、プレイヤーは常に自分で照準します
+- 返すのは**機体の座標系**の角度です(`yaw`は正で右、`pitch`は正で下)。水平線ではなく、バンクや
+  ピッチで傾いた機体を基準にします。`tudursvehiclemod$aimAt(weapon, point)`が銃口から目標点への
+  角度を傾き込みで計算します。目標の未来位置は計算しないため、偏差をつけた点を渡してください
+- `turret_rotation_speed`・`aim_range`・傾斜マウント・`pitch_zones`・砲塔が向き終わるまでの発射待ち・
+  弾薬・リロードはそのまま働きます
+- 結果は同期されるため、クライアント側での登録は不要です。保存されないため、再読み込み後は
+  登録し直してください
+- `ExternalMotionController`がその座席の`aim()`を返す場合は、そちらが優先されます
 
 ### このMOD自身の自動操縦を確認する・終わらせる
 

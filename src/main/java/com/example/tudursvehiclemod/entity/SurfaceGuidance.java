@@ -33,10 +33,12 @@ public interface SurfaceGuidance {
 	 * @param yaw   the heading to steer for, degrees, the entity convention (getYRot()); NaN steers straight ahead
 	 * @param speed the throttle to hold, as a fraction of top speed: 0 to 1 forward, negative in reverse (down to the vehicle's
 	 *              reverse_throttle); NaN keeps the current throttle. An engine failure caps it as it does a player's
-	 * @param depth a submarine's depth below the surface, blocks. Not used yet (reserved for depth control); pass NaN
+	 * @param depth a submarine's depth to hold, blocks below the surface (to the vehicle's own position); 0 or less surfaces it. It closes its
+	 *              hatch to dive and opens it once up, trims its ballast and, under way, pitches (up to 15 degrees) towards the depth. NaN
+	 *              leaves the depth alone. Ignored by a car or a ship
 	 */
 	record Command(float yaw, float speed, float depth) {
-		/** A heading and a throttle. */
+		/** A heading and a throttle, leaving a submarine's depth alone. */
 		public static Command of(float yaw, float speed) {
 			return new Command(yaw, speed, Float.NaN);
 		}
@@ -51,7 +53,10 @@ public interface SurfaceGuidance {
 	 * @param throttle    the current throttle (negative in reverse)
 	 * @param throttleCap the highest throttle the engine gives (below 1 with an engine failure; 0 out of fuel or stopped)
 	 * @param onGround    standing on blocks (a car on the ground, a ship aground)
+	 * @param depth       a submarine's depth below the surface, blocks; NaN out of the water and for a car or ship
+	 * @param safeDepth   the depth below which the vehicle takes damage (submerged_damage_height)
 	 */
-	record State(float speed, float maxSpeed, float throttle, float throttleCap, boolean onGround) {
+	record State(float speed, float maxSpeed, float throttle, float throttleCap, boolean onGround, float depth,
+				 float safeDepth) {
 	}
 }

@@ -1083,6 +1083,8 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		builder.define(GROUND_AUTOPILOT_THROTTLE_INPUT, 0f);
 		builder.define(GROUND_AUTOPILOT_STEER_INPUT, 0f);
 		builder.define(SURFACE_GUIDED, false);
+		builder.define(ROTORCRAFT_GUIDED, false);
+		builder.define(SEAT_AIMS, "");
 		builder.define(SIDEWAYS_INPUT, 0f);
 		builder.define(MANUAL_MODE, false);
 		builder.define(FIRING_WEAPON_BITMASK, 0);
@@ -1453,7 +1455,8 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 	/** Whether the vehicle's speed comes from its throttle (a player at the controls, or a ground route steering through the same inputs), so an engine failure limits that throttle (tudursvehiclemod$getEngineThrottleCap()) - otherwise it lowers the top speed instead (tudursvehiclemod$getStatusSpeedMultiplier()). */
 	protected boolean tudursvehiclemod$isThrottleDriven() {
 		return this.externalMotionController == null
-				&& (this.getControllingPassenger() instanceof Player || this.tudursvehiclemod$isAutopilotDriving());
+				&& (this.getControllingPassenger() instanceof Player || this.tudursvehiclemod$isAutopilotDriving()
+						|| this.tudursvehiclemod$isRotorcraftGuided());
 	}
 
 	/** max limited to the engine failure's cap (tudursvehiclemod$getEngineThrottleCap()), for a throttle running 0 to max. */
@@ -1862,6 +1865,12 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 	/** Whether a SurfaceGuidance drove this vehicle on the server's last tick (tudursvehiclemod$isSurfaceGuided()). While true, GROUND_AUTOPILOT_THROTTLE_INPUT/-STEER_INPUT carry the guidance's inputs, read through getSyncedThrottleInput()/-SidewaysInput() on both sides exactly as for a ground route. */
 	private static final EntityDataAccessor<Boolean> SURFACE_GUIDED =
 			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.BOOLEAN);
+	/** Whether a RotorcraftGuidance flew this vehicle on the server's last tick (tudursvehiclemod$isRotorcraftGuided()). */
+	private static final EntityDataAccessor<Boolean> ROTORCRAFT_GUIDED =
+			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.BOOLEAN);
+	/** What the SeatAimProviders answered this tick, for the clients: "seat,yaw,pitch;..." in tenths of a degree; empty for none. */
+	private static final EntityDataAccessor<String> SEAT_AIMS =
+			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.STRING);
 	/** The server's left/right input (setSyncedSidewaysInput()), for the clients not controlling the vehicle - see tudursvehiclemod$getVisualSidewaysInput(). */
 	private static final EntityDataAccessor<Float> SIDEWAYS_INPUT =
 			SynchedEntityData.defineId(AbstractVehicleEntity.class, EntityDataSerializers.FLOAT);
@@ -2114,7 +2123,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		NONE,
 		/** AircraftGuidance (AircraftEntity#tudursvehiclemod$setGuidance()): a fixed-wing aircraft, a VTOL in aircraft mode. */
 		FIXED_WING,
-		/** A helicopter, a VTOL in helicopter mode (not available yet). */
+		/** RotorcraftGuidance (tudursvehiclemod$setRotorcraftGuidance()): a helicopter, a VTOL in helicopter mode. */
 		ROTORCRAFT,
 		/** SurfaceGuidance (tudursvehiclemod$setSurfaceGuidance()): a car, ship or submarine. */
 		SURFACE
@@ -2127,7 +2136,210 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 
 	/** Whether any guidance is installed (set, whether or not it is being asked right now) - an ExternalMotionController can't be installed alongside one. */
 	protected boolean tudursvehiclemod$hasGuidanceInstalled() {
-		return this.surfaceGuidance != null;
+		return this.surfaceGuidance != null || this.rotorcraftGuidance != null;
+	}
+
+	/** See RotorcraftGuidance. Server side only; null = none. */
+	private RotorcraftGuidance rotorcraftGuidance;
+	/** Set while this tick's movement update let the rotorcraft guidance fly; published to ROTORCRAFT_GUIDED right after it. */
+	private boolean rotorcraftGuidedThisTick;
+
+	/** Whether this vehicle can hold a RotorcraftGuidance at all (a helicopter; a VTOL in either mode). */
+	protected boolean tudursvehiclemod$acceptsRotorcraftGuidance() {
+		return false;
+	}
+
+	/**
+	 * Installs (or with null removes) the RotorcraftGuidance that flies this helicopter (or VTOL, in helicopter mode) while it is unmanned.
+	 * Server side only - the clients are moved by the normal entity sync. Not together with an ExternalMotionController.
+	 *
+	 * @throws IllegalArgumentException for a vehicle that is neither a helicopter nor a VTOL
+	 */
+	public void tudursvehiclemod$setRotorcraftGuidance(RotorcraftGuidance guidance) {
+		if (this.level().isClientSide()) {
+			throw new IllegalStateException("RotorcraftGuidance is server side only");
+		}
+		if (guidance != null && !this.tudursvehiclemod$acceptsRotorcraftGuidance()) {
+			throw new IllegalArgumentException("This vehicle doesn't take a RotorcraftGuidance: " + this.getType());
+		}
+		if (guidance != null && this.externalMotionController != null) {
+			throw new IllegalStateException("RotorcraftGuidance cannot be installed together with an ExternalMotionController");
+		}
+		this.rotorcraftGuidance = guidance;
+	}
+
+	public RotorcraftGuidance tudursvehiclemod$getRotorcraftGuidance() {
+		return this.rotorcraftGuidance;
+	}
+
+	/** Whether a RotorcraftGuidance is flying this vehicle right now. Either side. */
+	public boolean tudursvehiclemod$isRotorcraftGuided() {
+		return this.entityData.get(ROTORCRAFT_GUIDED);
+	}
+
+	/** This tick's command from the installed RotorcraftGuidance, or null when it doesn't fly the vehicle this tick (see its doc for when). Its sideways part is also set as this vehicle's left/right input, which leans it and shows on its controls. Server side; called by the helicopter physics. lift: the vertical throttle as a climb fraction (-1 to 1). */
+	protected RotorcraftGuidance.Command tudursvehiclemod$pollRotorcraftGuidance(boolean grounded, float maxSpeed, double maxClimbSpeed, float lift) {
+		RotorcraftGuidance current = this.rotorcraftGuidance;
+		if (current == null || this.level().isClientSide() || this.getControllingPassenger() instanceof Player
+				|| this.tudursvehiclemod$isDestroyed() || this.externalMotionController != null
+				|| this.tudursvehiclemod$getBuiltInAutopilot() != BuiltInAutopilot.NONE) {
+			return null;
+		}
+		Vec3 velocity = this.getDeltaMovement();
+		double yawRad = Math.toRadians(this.getYRot());
+		RotorcraftGuidance.State state = new RotorcraftGuidance.State(grounded,
+				this.tudursvehiclemod$getSignedForwardSpeed(velocity),
+				(float) (-Math.cos(yawRad) * velocity.x - Math.sin(yawRad) * velocity.z), (float) velocity.y,
+				maxSpeed, (float) maxClimbSpeed, lift,
+				this.tudursvehiclemod$isEngineStopped() ? 0f : this.tudursvehiclemod$getEngineThrottleCap());
+		RotorcraftGuidance.Command command = current.tudursvehiclemod$guide(this, state);
+		if (command != null) {
+			this.rotorcraftGuidedThisTick = true;
+			// The left/right input is positive to the left (the A key).
+			this.setSyncedSidewaysInput(Float.isNaN(command.right()) ? 0f : Mth.clamp(-command.right(), -1f, 1f));
+		}
+		return command;
+	}
+
+	/** One tick's turn of a RotorcraftGuidance: from the current heading towards the commanded one, at most 3 times the turn speed (a helicopter's manual-mode rate; a player's own view turns it as fast as they look), easing in at the end. */
+	protected float tudursvehiclemod$rotorcraftGuidanceYaw(RotorcraftGuidance.Command command) {
+		if (Float.isNaN(command.yaw())) {
+			return this.getYRot();
+		}
+		float rate = this.tudursvehiclemod$getEffectiveTurnSpeed() * 3f;
+		float error = Mth.wrapDegrees(command.yaw() - this.getYRot());
+		return this.getYRot() + (Math.abs(error) < 0.05f ? error : Mth.clamp(error * 0.25f, -rate, rate));
+	}
+
+	/** Called right after the movement update (which a sinking, transitioning or externally moved vehicle's guidance never reaches - so the flag also drops there). */
+	private void tudursvehiclemod$publishRotorcraftGuided() {
+		if (this.level().isClientSide()) {
+			return;
+		}
+		boolean was = this.entityData.get(ROTORCRAFT_GUIDED);
+		this.entityData.set(ROTORCRAFT_GUIDED, this.rotorcraftGuidedThisTick);
+		if (was && !this.rotorcraftGuidedThisTick && !(this.getControllingPassenger() instanceof Player)) {
+			this.setSyncedSidewaysInput(0f);
+		}
+	}
+
+	// ------------------------------------------------------------------ seat aim: an addon laying the crew's guns
+
+	/** The registered SeatAimProviders by seat. Server side. */
+	private final java.util.Map<Integer, SeatAimProvider> seatAimProviders = new java.util.HashMap<>();
+	/** What they answered this tick (server), or the latest synced answers (client). Both the turrets' turning and the "has it settled" check when firing read this one answer. */
+	private java.util.Map<Integer, SeatAimProvider.Aim> seatAims = java.util.Map.of();
+	/** Client: the answers a tick earlier, to draw between the two. */
+	private java.util.Map<Integer, SeatAimProvider.Aim> prevSeatAims = java.util.Map.of();
+	/** Client: the SEAT_AIMS value seatAims was read from. */
+	private String seatAimsParsedFrom = "";
+
+	/**
+	 * Registers provider as the one that aims for seatIndex's (non-player) occupant - see SeatAimProvider. Works alongside any guidance.
+	 * An ExternalMotionController's own aim for the seat, if it gives one, comes first. Server side.
+	 *
+	 * @return false (and nothing changes) if another provider has this seat already, or the vehicle has no such seat
+	 */
+	public boolean tudursvehiclemod$setSeatAim(int seatIndex, SeatAimProvider provider) {
+		if (this.level().isClientSide()) {
+			throw new IllegalStateException("SeatAimProvider is server side only");
+		}
+		java.util.Objects.requireNonNull(provider, "provider");
+		if (seatIndex < 0 || seatIndex >= this.getDefinition().seats().size()) {
+			return false;
+		}
+		SeatAimProvider existing = this.seatAimProviders.putIfAbsent(seatIndex, provider);
+		return existing == null || existing == provider;
+	}
+
+	/** Removes provider from seatIndex, if it is the one registered there - another addon's is left alone. Returns whether it was. Server side. */
+	public boolean tudursvehiclemod$clearSeatAim(int seatIndex, SeatAimProvider provider) {
+		return provider != null && this.seatAimProviders.get(seatIndex) == provider && this.seatAimProviders.remove(seatIndex) != null;
+	}
+
+	/** The provider registered for seatIndex, or null. Server side. */
+	public SeatAimProvider tudursvehiclemod$getSeatAim(int seatIndex) {
+		return this.seatAimProviders.get(seatIndex);
+	}
+
+	/** The direction (in this vehicle's own frame, so right however it is banked or pitched) from weapon's muzzle to a point in the world - what a SeatAimProvider returns to have that weapon pointed there. Leads nothing: pass where the target will be. */
+	public SeatAimProvider.Aim tudursvehiclemod$aimAt(com.example.tudursvehiclemod.asset.WeaponDefinition weapon, Vec3 point) {
+		Vec3 to = point.subtract(this.tudursvehiclemod$getWeaponMuzzleWorldPos(weapon));
+		org.joml.Vector3f local = new Quaternionf(this.tudursvehiclemod$getBodyOrientation()).conjugate()
+				.transform(new org.joml.Vector3f((float) to.x, (float) to.y, (float) to.z));
+		double horizontal = Math.sqrt(local.x * local.x + local.z * local.z);
+		return new SeatAimProvider.Aim((float) Math.toDegrees(Math.atan2(-local.x, local.z)),
+				(float) Math.toDegrees(-Math.atan2(local.y, horizontal)));
+	}
+
+	/** Whether weapon's aim_range lets it point at a point in the world from how this vehicle sits now. False for a weapon without an aim_range (a fixed mount). */
+	public boolean tudursvehiclemod$canAimAt(com.example.tudursvehiclemod.asset.WeaponDefinition weapon, Vec3 point) {
+		if (weapon.aimRange().isEmpty()) {
+			return false;
+		}
+		SeatAimProvider.Aim aim = this.tudursvehiclemod$aimAt(weapon, point);
+		return this.tudursvehiclemod$isAimWithinRange(aim.yaw(), aim.pitch(), weapon.aimRange().get());
+	}
+
+	/** Once a tick, between the vehicle's movement and its turrets turning: asks the providers (server) or takes over what they answered (client). */
+	private void tudursvehiclemod$updateSeatAims() {
+		if (this.level().isClientSide()) {
+			this.prevSeatAims = this.seatAims;
+			String synced = this.entityData.get(SEAT_AIMS);
+			if (!synced.equals(this.seatAimsParsedFrom)) {
+				this.seatAimsParsedFrom = synced;
+				this.seatAims = tudursvehiclemod$decodeSeatAims(synced);
+			}
+			return;
+		}
+		if (this.seatAimProviders.isEmpty() && this.seatAims.isEmpty()) {
+			return;
+		}
+		java.util.Map<Integer, SeatAimProvider.Aim> answers = new java.util.TreeMap<>();
+		if (!this.tudursvehiclemod$isDestroyed()) {
+			for (java.util.Map.Entry<Integer, SeatAimProvider> entry : java.util.List.copyOf(this.seatAimProviders.entrySet())) {
+				Entity occupant = this.tudursvehiclemod$getSeatOccupant(entry.getKey());
+				if (occupant == null || occupant instanceof Player) {
+					continue;
+				}
+				SeatAimProvider.Aim aim = entry.getValue().tudursvehiclemod$aim(this, entry.getKey());
+				if (aim != null && Float.isFinite(aim.yaw()) && Float.isFinite(aim.pitch())) {
+					answers.put(entry.getKey(), new SeatAimProvider.Aim(Mth.wrapDegrees(aim.yaw()), Mth.clamp(aim.pitch(), -90f, 90f)));
+				}
+			}
+		}
+		this.seatAims = answers;
+		StringBuilder encoded = new StringBuilder();
+		answers.forEach((seat, aim) -> encoded.append(encoded.isEmpty() ? "" : ";").append(seat).append(',')
+				.append(Math.round(aim.yaw() * 10f)).append(',').append(Math.round(aim.pitch() * 10f)));
+		this.entityData.set(SEAT_AIMS, encoded.toString());
+	}
+
+	private static java.util.Map<Integer, SeatAimProvider.Aim> tudursvehiclemod$decodeSeatAims(String encoded) {
+		java.util.Map<Integer, SeatAimProvider.Aim> aims = new java.util.HashMap<>();
+		for (String part : encoded.split(";")) {
+			String[] values = part.split(",");
+			if (values.length == 3) {
+				aims.put(Integer.parseInt(values[0]), new SeatAimProvider.Aim(Integer.parseInt(values[1]) / 10f, Integer.parseInt(values[2]) / 10f));
+			}
+		}
+		return aims;
+	}
+
+	/** occupant's SeatAimProvider answer as {yaw relative to the vehicle, pitch}, or null when it aims for itself. */
+	private float[] tudursvehiclemod$seatAimOf(Entity occupant, float tickProgress) {
+		if (this.seatAims.isEmpty() || occupant == null || occupant instanceof Player) {
+			return null;
+		}
+		// The pilot's seat first: a dummy pilot sits in it without a seat assignment.
+		int seatIndex = occupant == this.tudursvehiclemod$getSeatOccupant(0) ? 0 : this.tudursvehiclemod$getAssignedSeatIndex(occupant);
+		SeatAimProvider.Aim aim = this.seatAims.get(seatIndex);
+		if (aim == null) {
+			return null;
+		}
+		SeatAimProvider.Aim previous = tickProgress < 1f ? this.prevSeatAims.get(seatIndex) : null;
+		return previous == null ? new float[]{aim.yaw(), aim.pitch()}
+				: new float[]{Mth.rotLerp(tickProgress, previous.yaw(), aim.yaw()), Mth.lerp(tickProgress, previous.pitch(), aim.pitch())};
 	}
 
 	/** See SurfaceGuidance. Server side only; null = none. */
@@ -2202,7 +2414,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 			float signedSpeed = this.tudursvehiclemod$getSignedForwardSpeed(this.getDeltaMovement());
 			float throttleCap = this.tudursvehiclemod$isEngineStopped() ? 0f : this.tudursvehiclemod$getEngineThrottleCap();
 			SurfaceGuidance.State state = new SurfaceGuidance.State(signedSpeed, this.tudursvehiclemod$guidanceMaxSpeed(def),
-					this.getThrottle(), throttleCap, this.onGround());
+					this.getThrottle(), throttleCap, this.onGround(), this.tudursvehiclemod$guidanceDepthNow(), def.submergedDamageHeight());
 			command = current.tudursvehiclemod$guide(this, state);
 		}
 		if (command == null) {
@@ -2239,6 +2451,16 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		this.entityData.set(SURFACE_GUIDED, true);
 		this.entityData.set(GROUND_AUTOPILOT_THROTTLE_INPUT, throttleInput);
 		this.entityData.set(GROUND_AUTOPILOT_STEER_INPUT, steer);
+		this.tudursvehiclemod$applyGuidanceDepth(command.depth());
+	}
+
+	/** This vehicle's depth below the surface, for SurfaceGuidance.State: NaN for anything but a submarine in water. */
+	protected float tudursvehiclemod$guidanceDepthNow() {
+		return Float.NaN;
+	}
+
+	/** Takes a SurfaceGuidance's commanded depth (NaN = none, also once the guidance lets go). Only a submarine does anything with it. Server side. */
+	protected void tudursvehiclemod$applyGuidanceDepth(float depth) {
 	}
 
 	/** Lets go of the inputs a SurfaceGuidance left (it stopped being asked, returned null, or was removed). The throttle itself is left where it is - from here the vehicle's unmanned handling spools it down. */
@@ -2247,6 +2469,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 			return;
 		}
 		this.entityData.set(SURFACE_GUIDED, false);
+		this.tudursvehiclemod$applyGuidanceDepth(Float.NaN);
 		if (!this.entityData.get(GROUND_ROUTE_ACTIVE)) {
 			// Shared with a ground route: only cleared when no route is using them.
 			this.entityData.set(GROUND_AUTOPILOT_THROTTLE_INPUT, 0f);
@@ -2438,14 +2661,20 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		}
 	}
 
-	/** ExternalMotionController#tudursvehiclemod$aim() for occupant's seat, or null if there is no controller or it leaves that seat alone. */
+	/** Where an addon has occupant's seat aim: ExternalMotionController#tudursvehiclemod$aim(), else its SeatAimProvider; null if neither does. */
 	private float[] tudursvehiclemod$externalAim(Entity occupant, float tickProgress) {
-		ExternalMotionController controller = this.externalMotionController;
-		if (controller == null || occupant == null || occupant == this) {
+		if (occupant == null || occupant == this) {
 			return null;
 		}
-		int seatIndex = this.tudursvehiclemod$getAssignedSeatIndex(occupant);
-		return seatIndex < 0 ? null : controller.tudursvehiclemod$aim(this, seatIndex, tickProgress);
+		ExternalMotionController controller = this.externalMotionController;
+		if (controller != null) {
+			int seatIndex = this.tudursvehiclemod$getAssignedSeatIndex(occupant);
+			float[] aim = seatIndex < 0 ? null : controller.tudursvehiclemod$aim(this, seatIndex, tickProgress);
+			if (aim != null) {
+				return aim;
+			}
+		}
+		return this.tudursvehiclemod$seatAimOf(occupant, tickProgress);
 	}
 
 	/** See ExternalMotionController. Null (the default) = the vehicle's own physics. */
@@ -2456,7 +2685,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 	/** Installs (or with null removes) the external movement controller - see ExternalMotionController. */
 	public void tudursvehiclemod$setExternalMotionController(ExternalMotionController controller) {
 		if (controller != null && this.tudursvehiclemod$hasGuidanceInstalled()) {
-			throw new IllegalStateException("An ExternalMotionController cannot be installed while a guidance (AircraftGuidance/SurfaceGuidance) is installed");
+			throw new IllegalStateException("An ExternalMotionController cannot be installed while a guidance (AircraftGuidance/RotorcraftGuidance/SurfaceGuidance) is installed");
 		}
 		this.externalMotionController = controller;
 		if (controller == null) {
@@ -2743,9 +2972,11 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		this.zOld = this.getZ();
 		// An addon's external controller (see ExternalMotionController) replaces this vehicle's own movement entirely while installed; it can hand a tick back to the normal physics by returning false.
 		ExternalMotionController motionController = this.externalMotionController;
+		this.rotorcraftGuidedThisTick = false;
 		if (motionController == null || !motionController.tudursvehiclemod$tickMotion(this)) {
 			updateVehicleMovement(getDefinition());
 		}
+		tudursvehiclemod$publishRotorcraftGuided();
 		// Before anything reads the runway positions this tick (the deck carry, RunwayDeckCollision). A vehicle just appeared on a client (see below) takes its hatches' state at once.
 		this.snapPartsThisTick = this.level().isClientSide() && !this.clientPartsSettled;
 		updateRunwayHatchProgress();
@@ -2771,6 +3002,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		}
 		tudursvehiclemod$updateWeaponPartSpin(getDefinition());
 		tudursvehiclemod$updateWeaponPartRecoil();
+		tudursvehiclemod$updateSeatAims();
 		tudursvehiclemod$updateWeaponPartAimSpeed(getDefinition());
 		tudursvehiclemod$updateCrawlerTrackPhase();
 		tudursvehiclemod$updateWheelSpinPhase();
@@ -2842,6 +3074,12 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 	/** Directly sets GEAR_DEPLOYED, the same DataTracker flag updateLandingGear() itself reads as its own target - landingGearProgress eases toward this normally afterward, no different from any other cause of the gear moving. */
 	public void tudursvehiclemod$setGearDeployed(boolean deployed) {
 		this.entityData.set(GEAR_DEPLOYED, deployed);
+	}
+
+	/** Puts the gear where GEAR_DEPLOYED says at once, without the travel - for a vehicle that appears already flying. */
+	protected void tudursvehiclemod$snapLandingGear() {
+		this.landingGearProgress = this.entityData.get(GEAR_DEPLOYED) ? 0f : 1f;
+		this.prevLandingGearProgress = this.landingGearProgress;
 	}
 
 	/** When active, overrides updateToggleParts()'s own normal "is this part's own weapon currently selected" weapon_bay target with this fixed value instead - see that method's own doc for exactly where this is checked. Inactive (the default) falls back to the normal weapon-selection-driven behavior. Backed by CARRIER_WEAPON_BAY_OVERRIDE_ACTIVE/_VALUE (see that field's own doc for why this needs to be a proper synced DataTracker pair, not a plain field). */

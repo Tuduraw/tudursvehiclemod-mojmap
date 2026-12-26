@@ -127,10 +127,28 @@ public class HelicopterEntity extends AbstractVehicleEntity implements FreeCamer
 		this.horizontalCruise = Vec3.ZERO;
 	}
 
+	/** Flown through RotorcraftGuidance (tudursvehiclemod$setRotorcraftGuidance()). */
+	@Override
+	public GuidanceKind tudursvehiclemod$getGuidanceKind() {
+		return GuidanceKind.ROTORCRAFT;
+	}
+
+	@Override
+	protected boolean tudursvehiclemod$acceptsRotorcraftGuidance() {
+		return true;
+	}
+
 	@Override
 	protected void updateVehicleMovement(VehicleDefinition def) {
-		if (this.getControllingPassenger() == null && this.level().isClientSide()) {
-			// Skips this method's own local physics recomputation for an unpiloted vehicle on the client, but still applies move() with the current (network-synced) velocity - matching AircraftEntity's own established pattern.
+		if ((this.getControllingPassenger() == null || this.tudursvehiclemod$isRotorcraftGuided())
+				&& !(this.getControllingPassenger() instanceof Player) && this.level().isClientSide()) {
+			// Skips this method's own local physics recomputation for an unpiloted vehicle on the client (a guided one's whoever sits in it), but still applies move() with the current (network-synced) velocity - matching AircraftEntity's own established pattern.
+			// Roll isn't synced: a guided helicopter leans here from its synced left/right input, as the server leans it.
+			var leanSettings = this.tudursvehiclemod$getRollSettings();
+			boolean leaning = this.tudursvehiclemod$isRotorcraftGuided() && this.ticksSinceGrounded > GROUNDED_GRACE_TICKS;
+			this.prevRoll = this.roll;
+			this.roll += ((leaning ? -this.tudursvehiclemod$getVisualSidewaysInput() * leanSettings.maxOr(MAX_ROLL_DEGREES) : 0f) - this.roll)
+					* leanSettings.responseOr(0.2f);
 			this.move(MoverType.SELF, this.getDeltaMovement());
 			// TicksSinceGrounded is otherwise never touched at all on the client while this guard is active, leaving getSpinningPartSpeedMultiplier() (read by both the rotor animation and engine sound) stuck reporting "still airborne" forever - kept up to date here too, using isOnGround() as it stands immediately after the move() call just above, without resurrecting this method's own full movement recomputation on the client.
 			if (this.onGround()) {
@@ -154,8 +172,12 @@ public class HelicopterEntity extends AbstractVehicleEntity implements FreeCamer
 		}
 		boolean effectivelyGrounded = this.ticksSinceGrounded <= GROUNDED_GRACE_TICKS;
 
-		LivingEntity pilot = getControllingPassenger();
-		if (pilot instanceof Player player) {
+		Player player = getControllingPassenger() instanceof Player p ? p : null;
+		// An addon's RotorcraftGuidance stands in for the pilot (server side, unmanned only): its command goes in where a player's keys and view do below, and the rest runs unchanged.
+		RotorcraftGuidance.Command guidance = this.tudursvehiclemod$pollRotorcraftGuidance(effectivelyGrounded,
+				this.tudursvehiclemod$getEffectiveMaxSpeed(), MAX_VERTICAL_SPEED, this.verticalThrottle);
+		if (player != null || guidance != null) {
+			boolean manualMode = player != null && this.isManualMode();
 			// Altitude hold: ramps toward +/-1 while ascend/descend is
 			// held. eases back towards MINIMUM
 			// (-1, not 0) while still grounded (i.e. hasn't actually taken
@@ -186,13 +208,17 @@ public class HelicopterEntity extends AbstractVehicleEntity implements FreeCamer
 			// Uses tudursvehiclemod$isPilotJumping()
 			// instead of player.isJumping() directly - see that method's own
 			// doc for why the latter never reads true for a mounted pilot.
-			boolean pilotJumping = tudursvehiclemod$isPilotJumping(player);
+			boolean pilotJumping = player != null && tudursvehiclemod$isPilotJumping(player);
 			// This vehicle's own vertical throttle logic never checked fuel at all, letting it keep flying (or even climbing) with an empty tank. Out of fuel, the engine has no power to produce lift at all - verticalThrottle can only ever decrease (autorotation-style controlled descent), regardless of whatever the player is actually pressing.
 			// An engine failure limits the lift as it does any throttle (as a fraction of full power: -1 none, 0 a hover, 1 full) - down like an empty tank once the engine has stopped.
 			float verticalMax = 2f * this.tudursvehiclemod$getEngineThrottleCap() - 1f;
 			float verticalBefore = this.verticalThrottle;
 			if (this.tudursvehiclemod$isEngineStopped()) {
 				this.verticalThrottle = Math.max(-1f, this.verticalThrottle - VERTICAL_THROTTLE_STEP);
+			} else if (guidance != null) {
+				// Towards the commanded climb at the keys' own pace; no lower than nothing, no higher than full.
+				float lift = Float.isNaN(guidance.climb()) ? 0f : Mth.clamp(guidance.climb(), -1f, 1f);
+				this.verticalThrottle += Mth.clamp(lift - this.verticalThrottle, -VERTICAL_THROTTLE_STEP, VERTICAL_THROTTLE_STEP);
 			} else if (pilotJumping && !this.isDescending()) {
 				this.verticalThrottle = Math.min(1f, this.verticalThrottle + VERTICAL_THROTTLE_STEP);
 			} else if (this.isDescending() && !pilotJumping) {
@@ -222,16 +248,17 @@ public class HelicopterEntity extends AbstractVehicleEntity implements FreeCamer
 			// input here would be an inconsistent, arbitrary restriction
 			// rather than a meaningful "gear change" the way it is for a
 			// car.
-			float forwardInput = Mth.clamp(this.getSyncedThrottleInput(), def.reverseThrottle(), 1.0f);
+			float forwardCommand = guidance == null ? this.getSyncedThrottleInput() : Float.isNaN(guidance.forward()) ? 0f : guidance.forward();
+			float forwardInput = Mth.clamp(forwardCommand, def.reverseThrottle(), 1.0f);
 			float lateralInput = this.getSyncedSidewaysInput();
 
 			// Mouse controls pitch/yaw and A/D controls roll instead of WASD directly setting travel direction - see tudursvehiclemod$updateManualModeMovement()'s own doc. Only while genuinely airborne - grounded behavior stays exactly as before (fixed yaw/pitch, roll levels) regardless of manual mode, for safety/consistency with how every other vehicle here already treats being grounded.
-			if (this.isManualMode() && !effectivelyGrounded) {
+			if (manualMode && !effectivelyGrounded) {
 				this.tudursvehiclemod$updateManualModeMovement(def, player);
 			} else if (effectivelyGrounded) {
 				this.wasManualModeLastTick = false;
 				// Continuously syncs the pilot's own real view yaw to match this vehicle's own fixed facing while grounded (unless they're in free-look, which is explicitly exempt from following the vehicle at all), so by the time this vehicle actually takes off, player.getYaw() is already identical to this.getYaw() - nothing left to snap to at all.
-				if (!this.isFreeLook() && player.getYRot() != this.getYRot()) {
+				if (player != null && !this.isFreeLook() && player.getYRot() != this.getYRot()) {
 					player.setYRot(this.getYRot());
 					if (player instanceof net.minecraft.server.level.ServerPlayer serverPlayer) {
 						serverPlayer.connection.teleport(
@@ -250,7 +277,9 @@ public class HelicopterEntity extends AbstractVehicleEntity implements FreeCamer
 				this.roll += (0f - this.roll) * 0.3f;
 			} else {
 				this.wasManualModeLastTick = false;
-				if (!this.isFreeLook()) {
+				if (guidance != null) {
+					this.setYRot(this.tudursvehiclemod$rotorcraftGuidanceYaw(guidance));
+				} else if (!this.isFreeLook()) {
 					this.setYRot(player.getYRot());
 				}
 				// Lean into the direction of travel instead of following the pilot's look pitch: nose down moving forward, nose up in reverse.
@@ -279,7 +308,7 @@ public class HelicopterEntity extends AbstractVehicleEntity implements FreeCamer
 			float effectiveMaxSpeed = this.tudursvehiclemod$getEffectiveMaxSpeed();
 			if (effectivelyGrounded) {
 				targetHorizontal = Vec3.ZERO;
-			} else if (this.isManualMode()) {
+			} else if (manualMode) {
 				float manualSpeedFraction = (float) Math.sin(Math.toRadians(this.getXRot()));
 				float manualSidewaysFraction = (float) -Math.sin(Math.toRadians(this.roll));
 				targetHorizontal = forward.scale(manualSpeedFraction * effectiveMaxSpeed)
@@ -469,6 +498,11 @@ public class HelicopterEntity extends AbstractVehicleEntity implements FreeCamer
 	 * overrides), always positive, with no dip anywhere along the way. */
 	@Override
 	protected float getSpinningPartSpeedMultiplier() {
+		if (this.tudursvehiclemod$isRotorcraftGuided() && !(getControllingPassenger() instanceof Player)) {
+			// Its rotor turns as a piloted one's; from the synced throttle, which carries verticalThrottle to the clients.
+			float lift = this.tudursvehiclemod$isEngineStopped() ? 0f : (Mth.clamp(this.getThrottle(), -1f, 1f) + 1f) / 2f;
+			return MIN_ROTOR_SPEED_FRACTION + lift * (MAX_ROTOR_SPEED_FRACTION - MIN_ROTOR_SPEED_FRACTION);
+		}
 		if (!(getControllingPassenger() instanceof Player) && !this.tudursvehiclemod$isDroneActive()) {
 			// Uses this vehicle's own already-correct landed-state detection directly instead - spins whenever not landed, regardless of vertical motion, stops only once actually landed.
 			return this.ticksSinceGrounded <= GROUNDED_GRACE_TICKS ? UNMANNED_ROTOR_SPEED_FRACTION : MIN_ROTOR_SPEED_FRACTION;

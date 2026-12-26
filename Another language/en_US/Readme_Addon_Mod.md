@@ -48,6 +48,9 @@ All of the following are genuinely extensible.
 | Add your own variables to HUD scripts | Register a listener with `HudVariableProvider.EVENT` |
 | Control a vehicle's position and attitude directly | Set a controller with `tudursvehiclemod$setExternalMotionController()` (it can give throttle, steering and aim too) |
 | Fly an unmanned aircraft along a route through its normal flight physics | Set an `AircraftGuidance` with `AircraftEntity`'s `tudursvehiclemod$setGuidance()` ("11. Controlling position and attitude from outside") |
+| Create an aircraft that is already flying | `AircraftEntity`'s `tudursvehiclemod$startInFlight()` ("11.") |
+| Fly an unmanned helicopter through its normal physics | Set a `RotorcraftGuidance` with `tudursvehiclemod$setRotorcraftGuidance()` ("11.") |
+| Aim a seat's guns, whatever moves the vehicle | Register a `SeatAimProvider` with `tudursvehiclemod$setSeatAim()` ("11.") |
 | Drive an unmanned car, ship or submarine along a route through its normal physics | Set a `SurfaceGuidance` with `tudursvehiclemod$setSurfaceGuidance()` ("11.") |
 | Check whether this mod's own autopilot is moving a vehicle, or end it | `tudursvehiclemod$getBuiltInAutopilot()`, `tudursvehiclemod$releaseBuiltInAutopilot()` ("11.") |
 | Keep some projectiles from damaging blocks | Register a listener on `VehicleProjectileEvents.ALLOW_BLOCK_DAMAGE` |
@@ -880,6 +883,69 @@ the ground too (straight ahead only - it doesn't turn on the ground).
 | `setPitchLimits(float, float)` | Steepest climb and dive (degrees, default 20 and 30) |
 | `horizontalDistanceTo(AircraftEntity)` | Horizontal distance to the target point (for arrival checks) |
 
+### Creating an aircraft that is already flying (startInFlight)
+
+A newly created aircraft is taken to have been placed on the ground and settles where it is for its first 3 seconds.
+Created in the air, it falls without moving ahead during that time, and an `AircraftGuidance` has no effect. Call
+`startInFlight()` for one that starts in the air.
+
+```java
+aircraft.snapTo(x, y, z, yaw, 0f);
+aircraft.tudursvehiclemod$fillAllWeaponAmmoAndFuel();   // fuel first
+aircraft.tudursvehiclemod$setGuidance(guidance);
+aircraft.tudursvehiclemod$startInFlight(0.8f);          // flying at 80% of top speed
+level.addFreshEntity(aircraft);
+```
+
+- It starts level on its heading, at that fraction of top speed with the throttle to match and the gear up; the normal
+  flight physics and an `AircraftGuidance` work from the first tick
+- A VTOL starts in aircraft mode, without a transition
+- Call it once, on the server, after setting the definition, position, heading and fuel (before or after adding the
+  aircraft to the world). With an empty tank the throttle is 0
+- Below `stall_speed` it stalls, as usual
+- An aircraft saved in the air flies on when reloaded (no need to call this again). An `AircraftGuidance` isn't saved;
+  set it again
+
+### Flying a helicopter through its normal physics (RotorcraftGuidance)
+
+A helicopter (`HelicopterEntity`), and a VTOL in helicopter mode, take a `RotorcraftGuidance`. Each tick it says which
+way to face, which way and how fast to move, and whether to climb.
+
+```java
+HoverRouteGuidance guidance = new HoverRouteGuidance()
+        .setSpeedFraction(0.8f)
+        .flyTo(waypoint);               // fly there and hover at its height
+vehicle.tudursvehiclemod$setRotorcraftGuidance(guidance);   // on the server
+
+guidance.land();                        // come down here
+vehicle.tudursvehiclemod$setRotorcraftGuidance(null);       // done
+```
+
+- **The physics are untouched**: how fast the lift changes, the lean into the direction of travel, acceleration, the
+  loss of lift in a steep bank, staying put while on the ground, fuel use, an engine failure's lift cap, ditching,
+  collisions and damage work as they do for a player
+- **When the command is used**: on the server, with no player at the controls, the vehicle not destroyed, crashed or
+  ditched, no `ExternalMotionController`, and none of this mod's own autopilots flying it. A VTOL only in helicopter
+  mode, not in a transition. On any other tick it does what an unmanned helicopter always does (levels, settles gently)
+- **Turning**: up to 3 times `turn_speed` a tick (a player turns it as fast as they look)
+- A VTOL can hold this and an `AircraftGuidance`; the one for its current mode is used. Neither changes the mode
+- It can't be set together with an `ExternalMotionController`. It isn't saved. `tudursvehiclemod$isRotorcraftGuided()`
+  (either side) tells whether it is flying the vehicle right now
+
+| `Command` value | Meaning |
+|---|---|
+| `yaw` | Heading to face (degrees, the `getYRot()` convention). `NaN` keeps the current one |
+| `forward` | Speed ahead (fraction of top speed, -1 to 1). Backwards only down to `reverse_throttle` (by default not at all) |
+| `right` | Speed to the right (likewise; negative = left) |
+| `climb` | Climb (fraction of the fastest climb, -1 to 1). `0` or `NaN` holds the height |
+
+`State` holds `grounded`, `forwardSpeed`, `rightSpeed`, `verticalSpeed`, `maxSpeed` (a VTOL's hover speed),
+`maxClimbSpeed`, `lift` (-1 none, 0 a hover, 1 full) and `throttleCap` (under 0.5 it can't hold a hover).
+
+`HoverRouteGuidance` is the standard implementation: `flyTo(Vec3)` (`null` hovers where it is), `setAltitude(double)`,
+`setHeading(float)` (`NaN` faces the way it flies), `setSpeedFraction(float)`, `land()` and
+`horizontalDistanceTo(AbstractVehicleEntity)`. It slows down in time to stop at the point.
+
 ### Driving a car, ship or submarine through its normal physics (SurfaceGuidance)
 
 Cars (`CarEntity`), ships (`ShipEntity`) and submarines (`SubmarineEntity`) take a `SurfaceGuidance`. Each tick it
@@ -911,24 +977,55 @@ vehicle.tudursvehiclemod$setSurfaceGuidance(null);      // done
   `tudursvehiclemod$isSurfaceGuided()` (either side) tells whether it is driving right now
 - **End**: removing it doesn't change the speed or throttle; the vehicle carries on as any unmanned vehicle (the
   throttle spools down)
-- A submarine's depth (`Command`'s `depth`) isn't used yet (on the surface, or at its current depth, only)
-- `tudursvehiclemod$getGuidanceKind()` tells which kind a vehicle takes (`SURFACE`; aircraft `FIXED_WING`, a VTOL
-  `FIXED_WING` only in aircraft mode). Setting it on a vehicle that doesn't take it throws `IllegalArgumentException`
+- **A submarine's depth**: given a `depth`, it closes its hatch, dives, and heads for the depth with its ballast (up to 4
+  blocks a second) and, under way, up to 15 degrees of pitch; it holds the depth when stopped too. `0` or less surfaces it
+  and opens the hatch there. Damage from depth (`submerged_damage_height`) applies as usual
+- `tudursvehiclemod$getGuidanceKind()` tells which kind a vehicle takes (`SURFACE`; aircraft `FIXED_WING`,
+  helicopters `ROTORCRAFT`, a VTOL one or the other by its mode and `NONE` in a transition). Setting it on a vehicle that doesn't take it throws `IllegalArgumentException`
 - It can't be set together with an `ExternalMotionController` (`IllegalStateException`). It isn't saved
 
 | `Command` value | Meaning |
 |---|---|
 | `yaw` | Heading to steer for (degrees, the `getYRot()` convention). `NaN` drives straight on |
 | `speed` | Throttle to hold (fraction of top speed: 0 to 1 forward, negative in reverse down to `reverse_throttle`). `NaN` keeps the current one |
-| `depth` | A submarine's depth (reserved, not used yet; pass `NaN`) |
+| `depth` | A submarine's depth to hold (blocks from the surface down to its position; `0` or less surfaces). `NaN` = no command. Ignored by cars and ships |
 
 `State` holds, as of the start of the tick: `speed` (along the heading, negative going backwards), `maxSpeed` (top
 speed at full throttle; a submerged submarine's dive speed), `throttle`, `throttleCap` (the most throttle the engine
-gives) and `onGround`.
+gives), `onGround`, `depth` (a submarine's depth now)
+and `safeDepth` (where damage from depth starts).
 
 `SurfaceRouteGuidance` is the standard implementation: `driveTowards(Vec3)`, `setHeading(float)`,
 `setSpeedFraction(float)` (negative reverses; towards a point it backs up tail first), `setSharpTurnSpeedFraction(float)`
-(throttle in a turn sharper than 45 degrees, default 0.3) and `horizontalDistanceTo(AbstractVehicleEntity)`.
+(throttle in a turn sharper than 45 degrees, default 0.3), `setDepth(float)` (a submarine's depth; it comes up over the
+seabed or an obstacle ahead and goes back down after, and doesn't go below `safeDepth`) and `horizontalDistanceTo(AbstractVehicleEntity)`.
+
+### Aiming a seat's guns (SeatAimProvider)
+
+A `SeatAimProvider` registered for a seat says where that seat's guns point, independently of what moves the vehicle. It
+works alongside any guidance and this mod's own autopilots.
+
+```java
+WeaponDefinition gun = vehicle.getDefinition().weapons().get(weaponIndex);
+SeatAimProvider aim = (v, seat) -> v.tudursvehiclemod$aimAt(gun, targetPoint);   // null = the occupant's own view
+vehicle.tudursvehiclemod$setSeatAim(seatIndex, aim);     // on the server; false (nothing changes) if another has the seat
+
+if (vehicle.tudursvehiclemod$canAimAt(gun, targetPoint)) {
+    vehicle.tudursvehiclemod$tryFireWeaponAt(weaponIndex, targetPoint);
+}
+
+vehicle.tudursvehiclemod$clearSeatAim(seatIndex, aim);   // removes only your own
+```
+
+- Asked once a tick on the server, after the vehicle has moved and before its turrets turn, and only while the seat has
+  an occupant that isn't a player - a player always aims for themselves
+- The angles are in **the vehicle's own frame** (`yaw` positive = right, `pitch` positive = down): relative to the hull
+  as it is banked and pitched, not to the horizon. `tudursvehiclemod$aimAt(weapon, point)` works them out from the
+  muzzle to a point. It doesn't lead a moving target; pass the point it will be at
+- `turret_rotation_speed`, `aim_range`, tilted mounts, `pitch_zones`, the wait for a turret to settle before firing, ammo
+  and reloads all still apply
+- The result is synced, so nothing needs registering on clients. It isn't saved; register it again after a reload
+- An `ExternalMotionController` that answers `aim()` for the seat comes first
 
 ### Checking or ending this mod's own autopilot
 

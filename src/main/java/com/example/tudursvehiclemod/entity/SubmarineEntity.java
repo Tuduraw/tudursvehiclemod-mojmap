@@ -938,6 +938,64 @@ public class SubmarineEntity extends AbstractVehicleEntity implements FreeCamera
 		return surfaced ? super.tudursvehiclemod$guidanceMaxSpeed(def) : this.tudursvehiclemod$getDiveMaxSpeed(def);
 	}
 
+	/** The depth a SurfaceGuidance has this submarine hold (NaN = none), for both sides' physics - see tudursvehiclemod$applyGuidanceDepth(). */
+	private static final net.minecraft.network.syncher.EntityDataAccessor<Float> GUIDANCE_DEPTH =
+			net.minecraft.network.syncher.SynchedEntityData.defineId(SubmarineEntity.class, net.minecraft.network.syncher.EntityDataSerializers.FLOAT);
+
+	/** The fastest a guided submarine's ballast raises or lowers it (blocks a tick), and how it gets there: the ascend key's own spring (SURFACE_SPRING_STRENGTH/SURFACE_VERTICAL_DAMPING), aimed at a depth instead of the surface. */
+	private static final double GUIDANCE_BALLAST_MAX_SPEED = 0.2;
+	/** Under this speed (blocks a tick) a guided submarine keeps level: pitching does nothing for its depth. */
+	private static final float GUIDANCE_PITCH_MIN_SPEED = 0.05f;
+	/** The vertical speed the ballast gives a guided submarine right now, apart from what its pitch adds. */
+	private double guidanceBallastVelocity;
+
+	@Override
+	protected void defineSynchedData(net.minecraft.network.syncher.SynchedEntityData.Builder builder) {
+		super.defineSynchedData(builder);
+		builder.define(GUIDANCE_DEPTH, Float.NaN);
+	}
+
+	@Override
+	protected float tudursvehiclemod$guidanceDepthNow() {
+		java.util.OptionalDouble surfaceY = this.tudursvehiclemod$findTrueWaterSurfaceY();
+		return surfaceY.isPresent() ? (float) Math.max(0.0, surfaceY.getAsDouble() - this.getY()) : this.tudursvehiclemod$isNearWater() ? WAKE_SURFACE_SEARCH_MAX_BLOCKS : Float.NaN;
+	}
+
+	/** Holds a SurfaceGuidance's commanded depth: works the hatch as the hatch key would (closed to dive; opened again once it is back up and level), and passes the depth on to the diving physics (tudursvehiclemod$holdGuidanceDepth()). */
+	@Override
+	protected void tudursvehiclemod$applyGuidanceDepth(float depth) {
+		this.entityData.set(GUIDANCE_DEPTH, depth);
+		float depthNow = this.tudursvehiclemod$guidanceDepthNow();
+		if (Float.isNaN(depth) || Float.isNaN(depthNow)) {
+			return;
+		}
+		if (depth > 0f == this.isHatchOpen()) {
+			// Surfacing only from the surface itself: the toggle's own check looks a few blocks around and would open the hatch deep down.
+			if (depth > 0f || depthNow <= SURFACE_TOGGLE_TOLERANCE_BLOCKS / 2.0) {
+				this.tudursvehiclemod$tryToggleHatch();
+			}
+		}
+	}
+
+	/** One tick of diving under a guidance's depth command, in place of the pitch and ascend/descend keys: pitches towards the depth while under way, at the keys' own rate, and trims the ballast. Returns the vertical speed the ballast adds. Both sides. */
+	private double tudursvehiclemod$holdGuidanceDepth(float depth, boolean broaching) {
+		double goal = Math.max(0.0, depth);
+		double depthNow = this.tudursvehiclemod$guidanceDepthNow();
+		if (Double.isNaN(depthNow)) {
+			this.guidanceBallastVelocity = 0.0;
+			return 0.0;
+		}
+		if (!broaching) {
+			float pitch = this.cruiseSpeed > GUIDANCE_PITCH_MIN_SPEED ? MidgetNavigator.targetPitch(goal, depthNow) : 0f;
+			this.setXRot(MidgetNavigator.approachPitch(this.getXRot(), pitch, DIVE_PITCH_RATE_PER_TICK));
+			this.noPitchInputTicks = 0;
+			this.smoothedPitchRate = 0f;
+		}
+		double next = (this.guidanceBallastVelocity + (depthNow - goal) * SURFACE_SPRING_STRENGTH) * SURFACE_VERTICAL_DAMPING;
+		this.guidanceBallastVelocity = Mth.clamp(next, -GUIDANCE_BALLAST_MAX_SPEED, GUIDANCE_BALLAST_MAX_SPEED);
+		return this.guidanceBallastVelocity;
+	}
+
 	/** A submarine turns YAW_TURN_SPEED_MULTIPLIER times its turn speed a tick at full rudder. */
 	@Override
 	protected float tudursvehiclemod$guidanceTurnRate(VehicleDefinition def) {
@@ -1109,7 +1167,14 @@ public class SubmarineEntity extends AbstractVehicleEntity implements FreeCamera
 				pitchUp = false;
 				pitchDown = false;
 			}
-			this.tudursvehiclemod$updateDivePitch(pitchUp, pitchDown);
+			float guidanceDepth = player == null && this.tudursvehiclemod$isSurfaceGuided() ? this.entityData.get(GUIDANCE_DEPTH) : Float.NaN;
+			double guidanceBallast = 0.0;
+			if (Float.isNaN(guidanceDepth)) {
+				this.guidanceBallastVelocity = 0.0;
+				this.tudursvehiclemod$updateDivePitch(pitchUp, pitchDown);
+			} else {
+				guidanceBallast = this.tudursvehiclemod$holdGuidanceDepth(guidanceDepth, wouldBroach);
+			}
 			if (wouldBroach) {
 				this.setXRot(Math.min(0f, this.getXRot() + SURFACE_BROACH_PITCH_CORRECTION_RATE));
 			}
@@ -1131,12 +1196,12 @@ public class SubmarineEntity extends AbstractVehicleEntity implements FreeCamera
 			// that was disabled) - active only while the descend key is
 			// Actually held down (no longer a
 			// toggle).
-			boolean descendKeyHeld = this.getSyncedLevelDescendInput();
+			boolean descendKeyHeld = Float.isNaN(guidanceDepth) && this.getSyncedLevelDescendInput();
 			// (3) Ascend: reuses surfaced mode's own spring-towards-the-
 			// surface buoyancy, but skips everything else surfacing
 			// normally involves (hatch state, pitch/roll reset) - active
 			// only while the ascend key is held, and simply rises.
-			boolean ascendKeyHeld = this.getSyncedLevelAscendInput();
+			boolean ascendKeyHeld = Float.isNaN(guidanceDepth) && this.getSyncedLevelAscendInput();
 
 			boolean nearWater = this.tudursvehiclemod$isNearWater();
 			// The wake trail used to be generated ONLY in the surfaced branch above - completely disabled while diving, even during a partial broach where part of the hull genuinely is touching the water surface.
@@ -1149,6 +1214,7 @@ public class SubmarineEntity extends AbstractVehicleEntity implements FreeCamera
 				velocity = new Vec3(velocity.x, newVelY, velocity.z);
 				this.submergedDamageCooldown = 0;
 			} else if (nearWater) {
+				velocity = velocity.add(0, guidanceBallast, 0);
 				if (descendKeyHeld) {
 					velocity = velocity.add(0, -DIVE_GRAVITY_SINK_RATE, 0);
 				}

@@ -54,6 +54,9 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 	/** Whether this carrier-launched aircraft is on its way down to its carrier (tudursvehiclemod$isLandingOnCarrier()). Synced so both sides leave the server's vehicle speed multiplier out of its speeds alike. */
 	private static final EntityDataAccessor<Boolean> CARRIER_LANDING =
 			SynchedEntityData.defineId(AircraftEntity.class, EntityDataSerializers.BOOLEAN);
+	/** Whether the settling period after spawning is over (tudursvehiclemod$inSpawnGrace()). Synced: a client used to count it from when the aircraft appeared to it, so one flying into view dropped and stood still there for 3 seconds between position updates. */
+	private static final EntityDataAccessor<Boolean> SPAWN_SETTLED =
+			SynchedEntityData.defineId(AircraftEntity.class, EntityDataSerializers.BOOLEAN);
 
 	/** The highest throttle in standby mode. */
 	public static final float STANDBY_MAX_THROTTLE = 0.3f;
@@ -291,6 +294,7 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 		builder.define(CRASH_STATE, 0);
 		builder.define(GUIDED, false);
 		builder.define(CARRIER_LANDING, false);
+		builder.define(SPAWN_SETTLED, false);
 	}
 
 	/** See AircraftGuidance. Server side only; null (the default) = none. */
@@ -395,7 +399,8 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 		float stallEngageFraction = Mth.lerp(this.getLandingGearProgress(), def.stallSpeedFraction() - 0.1f, def.stallSpeedFraction());
 		float throttleCap = this.tudursvehiclemod$isEngineStopped() ? 0f : this.tudursvehiclemod$getEngineThrottleCap();
 		AircraftGuidance.State state = new AircraftGuidance.State(this.stalling, this.surfacedState,
-				(float) this.getDeltaMovement().length(), maxSpeed, maxSpeed * stallEngageFraction,
+				// Falling through the settling period after spawning isn't airspeed.
+				this.tudursvehiclemod$inSpawnGrace() && !this.surfacedState ? 0f : (float) this.getDeltaMovement().length(), maxSpeed, maxSpeed * stallEngageFraction,
 				maxSpeed * (def.stallSpeedFraction() + 0.1f), this.getThrottle(), throttleCap);
 		AircraftGuidance.Command command = current.tudursvehiclemod$guide(this, state);
 		if (command != null) {
@@ -717,10 +722,62 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 	/** Ticks (this.age) after spawning during which stalling can't engage and orientation is unconditionally forced level. */
 	protected static final int SPAWN_GRACE_TICKS = 60;
 
+	/** Set for an aircraft that appeared already flying (tudursvehiclemod$startInFlight(), or saved in the air): the spawn grace - meant for one placed on the ground - would stop it dead and drop it for 3 seconds. */
+	private boolean spawnedInFlight;
+
+	/** Whether this aircraft is still in the settling period after spawning (SPAWN_GRACE_TICKS). */
+	protected final boolean tudursvehiclemod$inSpawnGrace() {
+		if (this.level().isClientSide()) {
+			return !this.entityData.get(SPAWN_SETTLED);
+		}
+		return this.tickCount < SPAWN_GRACE_TICKS && !this.spawnedInFlight;
+	}
+
+	/**
+	 * Makes a newly created aircraft start already flying: level on its heading at speedFraction of its top speed, with the throttle to
+	 * match and the gear up, under its normal flight physics (and an AircraftGuidance, if one is installed) from its first tick - without
+	 * the settling period after spawning, in which an aircraft stands still in the air and falls. A VTOL starts in aircraft mode, with no
+	 * transition. Call it once, on the server, after setting the definition, position, heading and fuel (an empty tank gives no
+	 * throttle), before or right after adding it to the world. Below its stall speed (stall_speed) it stalls, as any aircraft would.
+	 */
+	public void tudursvehiclemod$startInFlight(float speedFraction) {
+		if (this.level().isClientSide()) {
+			throw new IllegalStateException("startInFlight is server side only");
+		}
+		this.tudursvehiclemod$enterFlight();
+		this.tudursvehiclemod$setGearDeployed(false);
+		this.tudursvehiclemod$snapLandingGear();
+		float fraction = Mth.clamp(speedFraction, 0f, 1f);
+		this.setOrientationFromEuler(this.getYRot(), 0f, 0f);
+		this.prevOrientation.set(this.orientation);
+		super.setXRot(0f);
+		this.entityData.set(SYNCED_YAW, this.getYRot());
+		this.entityData.set(SYNCED_PITCH, 0f);
+		this.entityData.set(SYNCED_ROLL, 0f);
+		this.setThrottleDirect(fraction);
+		this.cruiseSpeed = fraction * this.tudursvehiclemod$getEffectiveMaxSpeed();
+		this.setDeltaMovement(this.getViewVector(1.0f).scale(this.cruiseSpeed));
+	}
+
+	/** The flight state of an aircraft that is in the air and flying. */
+	protected void tudursvehiclemod$enterFlight() {
+		this.spawnedInFlight = true;
+		this.surfacedState = false;
+		this.surfacedDebounceTicks = 0;
+		this.hasLifted = true;
+		this.stalling = false;
+		this.sustainedFlightState = true;
+	}
+
+	/** Whether to save this aircraft as flying (see readAdditionalSaveData()). */
+	protected boolean tudursvehiclemod$isFlyingForSave() {
+		return !this.surfacedState && this.hasLifted && !this.tudursvehiclemod$inSpawnGrace() && !this.tudursvehiclemod$isDestroyed();
+	}
+
 	/** Full damage immunity while this aircraft is still within its own spawn-grace/attitude-stabilizing window (see SPAWN_GRACE_TICKS's own doc and usages) - a freshly-spawned aircraft settling onto the ground shouldn't be able to take damage from that settling process itself, regardless of the source. Applies on ordinary ground too, not just a Carrier's own runway. */
 	@Override
 	public boolean hurtServer(ServerLevel world, net.minecraft.world.damagesource.DamageSource source, float amount) {
-		if (this.tickCount < SPAWN_GRACE_TICKS) {
+		if (this.tudursvehiclemod$inSpawnGrace()) {
 			return false;
 		}
 		return super.hurtServer(world, source, amount);
@@ -967,7 +1024,7 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 		float stallEngageFraction = Mth.lerp(this.getLandingGearProgress(),
 				def.stallSpeedFraction() - 0.1f, def.stallSpeedFraction());
 		// Stall state with hysteresis: engages below stallEngageFraction of max speed, but only disengages once back up to stallDisengageFraction..
-		if (surfaced || this.tickCount < SPAWN_GRACE_TICKS || this.tudursvehiclemod$consumeStallGraceTick()) {
+		if (surfaced || this.tudursvehiclemod$inSpawnGrace() || this.tudursvehiclemod$consumeStallGraceTick()) {
 			this.stalling = false;
 		} else if (!this.stalling && this.hasLifted && actualSpeed < effectiveMaxSpeed * stallEngageFraction) {
 			this.stalling = true;
@@ -975,7 +1032,7 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 			this.stalling = false;
 		}
 
-		if (this.tickCount < SPAWN_GRACE_TICKS && !rawSurfaced && !this.tudursvehiclemod$isCarrierPlayerControlled()) {
+		if (this.tudursvehiclemod$inSpawnGrace() && !rawSurfaced && !this.tudursvehiclemod$isCarrierPlayerControlled()) {
 			// Forces a dead-level attitude (current yaw, pitch=0, roll=0) for the first few seconds after spawning, unconditionally.
 			tudursvehiclemod$easeTowardsLevelFlight();
 		} else if (sinking) {
@@ -1055,7 +1112,7 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 		}
 
 		Vec3 target;
-		if (this.tickCount < SPAWN_GRACE_TICKS && !surfaced && !this.tudursvehiclemod$isCarrierPlayerControlled()) {
+		if (this.tudursvehiclemod$inSpawnGrace() && !surfaced && !this.tudursvehiclemod$isCarrierPlayerControlled()) {
 			// Attitude is locked level during the spawn grace period (see the orientation branch above), but that alone doesn't stop this (setNoGravity(true)) entity from..
 			double fallY = Math.max(SPAWN_GRACE_MAX_FALL_SPEED, this.getDeltaMovement().y + def.gravity());
 			target = new Vec3(0, fallY, 0);
@@ -2204,6 +2261,17 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 	protected void readAdditionalSaveData(net.minecraft.world.level.storage.ValueInput view) {
 		super.readAdditionalSaveData(view);
 		this.entityData.set(CRASH_STATE, view.getIntOr("CrashState", 0));
+		// Saved in the air: it flies on as it was (its velocity, throttle and cruise speed are saved too) rather than being taken for newly spawned, which stopped it dead and dropped it for 3 seconds.
+		if (view.getBooleanOr("InFlight", false)) {
+			this.spawnedInFlight = true;
+			this.surfacedState = false;
+			this.hasLifted = true;
+			this.stalling = view.getBooleanOr("Stalling", false);
+			this.sustainedFlightState = view.getBooleanOr("SustainedFlight", true);
+			this.setOrientationFromEuler(this.getYRot(), this.getXRot(), view.getFloatOr("FlightRoll", 0f));
+			this.prevOrientation.set(this.orientation);
+			this.tudursvehiclemod$snapLandingGear();
+		}
 		this.wreckDamage = view.getFloatOr("WreckDamage", 0f);
 		this.crashSeeded = false;
 		// Restored before the position is reapplied after loading, so the box is built with it.
@@ -2314,6 +2382,12 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 		}
 		if (this.wreckDamage > 0f) {
 			view.putFloat("WreckDamage", this.wreckDamage);
+		}
+		if (this.tudursvehiclemod$isFlyingForSave()) {
+			view.putBoolean("InFlight", true);
+			view.putBoolean("Stalling", this.stalling);
+			view.putBoolean("SustainedFlight", this.sustainedFlightState);
+			view.putFloat("FlightRoll", this.getRoll());
 		}
 		if (this.appliedBellyOffset != 0.0 || this.bellyOffsetActive) {
 			view.putDouble("BellyOffset", this.appliedBellyOffset);
@@ -3781,7 +3855,7 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 	/** Touching down (tudursvehiclemod$checkLandingImpactDamage()) with the landing gear not fully down: a belly landing - bellyLandingDamageFraction of max health, plus bellyLandingSpeedDamage per block/tick of speed (as raw damage, past armor), and the belly landing status effect. Only for an aircraft a player flies, with a landing gear part, on solid ground (a runway deck too, not the water), and not with autoDeployLandingGear on. */
 	private void tudursvehiclemod$checkBellyLanding(ServerLevel world, double speed) {
 		// Not while the repaired gear is still coming down (bellyOffsetActive): rising off its belly, the aircraft can lose touch with the ground for a tick on the server, whose position follows the pilot's client - that is no landing.
-		if (this.tudursvehiclemod$isDestroyed() || this.tickCount < SPAWN_GRACE_TICKS || this.isInWater() || this.tudursvehiclemod$isBellyLanded()
+		if (this.tudursvehiclemod$isDestroyed() || this.tudursvehiclemod$inSpawnGrace() || this.isInWater() || this.tudursvehiclemod$isBellyLanded()
 				|| this.bellyOffsetActive || !(this.getControllingPassenger() instanceof Player)) {
 			return;
 		}
@@ -3830,6 +3904,9 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 	@Override
 	public void tick() {
 		this.guidedThisTick = false;
+		if (!this.level().isClientSide() && !this.tudursvehiclemod$inSpawnGrace()) {
+			this.entityData.set(SPAWN_SETTLED, true);
+		}
 		super.tick();
 		if (!this.level().isClientSide()) {
 			// Published after the movement update, which is not reached at all in some states (a VTOL in helicopter mode, a transition) - so the flag also drops there.

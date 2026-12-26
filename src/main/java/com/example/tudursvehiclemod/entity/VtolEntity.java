@@ -87,10 +87,56 @@ public class VtolEntity extends AircraftEntity {
 		return this.entityData.get(HELICOPTER_MODE);
 	}
 
-	/** An AircraftGuidance only in aircraft mode; none in helicopter mode or a transition (an installed one waits for aircraft mode). */
+	/** An AircraftGuidance in aircraft mode, a RotorcraftGuidance in helicopter mode, none in a transition. Both can be installed; the one for the current mode is asked. */
 	@Override
 	public GuidanceKind tudursvehiclemod$getGuidanceKind() {
-		return isHelicopterMode() || isTransitioning() ? GuidanceKind.NONE : GuidanceKind.FIXED_WING;
+		return isTransitioning() ? GuidanceKind.NONE : isHelicopterMode() ? GuidanceKind.ROTORCRAFT : GuidanceKind.FIXED_WING;
+	}
+
+	@Override
+	protected boolean tudursvehiclemod$acceptsRotorcraftGuidance() {
+		return true;
+	}
+
+	/** Starts in stable aircraft mode, no transition. */
+	@Override
+	protected void tudursvehiclemod$enterFlight() {
+		this.entityData.set(HELICOPTER_MODE, false);
+		this.entityData.set(TRANSITION_TICKS_REMAINING, 0);
+		this.entityData.set(TRANSITIONING_TO_AIRCRAFT, false);
+		super.tudursvehiclemod$enterFlight();
+	}
+
+	/** In helicopter mode there is no flying speed to keep. A transition to aircraft mode counts: it is reloaded as finished. */
+	@Override
+	protected boolean tudursvehiclemod$isFlyingForSave() {
+		return this.tudursvehiclemod$isAircraftModeForSave() && (super.tudursvehiclemod$isFlyingForSave()
+				|| (isTransitioning() && !this.onGround() && !this.tudursvehiclemod$isDestroyed()));
+	}
+
+	/** The mode it is in, or changing to. */
+	private boolean tudursvehiclemod$isAircraftModeForSave() {
+		return isTransitioning() ? isTransitioningToAircraft() : !isHelicopterMode();
+	}
+
+	/** The mode used not to be saved: a VTOL reloaded in the air in aircraft mode came back in helicopter mode. */
+	@Override
+	protected void addAdditionalSaveData(net.minecraft.world.level.storage.ValueOutput view) {
+		super.addAdditionalSaveData(view);
+		view.putBoolean("VtolAircraftMode", this.tudursvehiclemod$isAircraftModeForSave());
+		view.putBoolean("VtolTransitioning", isTransitioning());
+	}
+
+	@Override
+	protected void readAdditionalSaveData(net.minecraft.world.level.storage.ValueInput view) {
+		super.readAdditionalSaveData(view);
+		boolean aircraftMode = view.getBooleanOr("VtolAircraftMode", false);
+		this.entityData.set(HELICOPTER_MODE, !aircraftMode);
+		this.entityData.set(TRANSITION_TICKS_REMAINING, 0);
+		if (aircraftMode && view.getBooleanOr("VtolTransitioning", false)) {
+			// Saved mid-change, still short of flying speed: the same grace as at a transition's end.
+			this.vtolPostTransitionStallGraceTicksRemaining = VTOL_POST_TRANSITION_STALL_GRACE_TICKS;
+		}
 	}
 
 	/** This class previously never overrode this at all, so it always inherited AircraftEntity's own aircraft-tuned rate (turnSpeed() * a multiplier) even in helicopter mode - where PlayerLookRateMixin's own client-side view clamping (see that class's own doc) actually reads THIS pair of methods (not the aircraft-style path, since usesAircraftStyleOrientation() already returns false in helicopter mode) to limit how fast the pilot's own camera can move. Matches HelicopterEntity's own approach while actually in helicopter mode; aircraft mode keeps the inherited (super) rate unchanged. */
@@ -116,7 +162,7 @@ public class VtolEntity extends AircraftEntity {
 	/** Rotor blades spin at a constant rate while piloted in/transitioning to helicopter mode, keep spinning while not landed even when unpiloted, stop only once actually landed; aircraft mode unchanged. */
 	@Override
 	protected float getSpinningPartSpeedMultiplier() {
-		if (!(getControllingPassenger() instanceof Player) && !this.tudursvehiclemod$isDroneActive()) {
+		if (!(getControllingPassenger() instanceof Player) && !this.tudursvehiclemod$isDroneActive() && !this.tudursvehiclemod$isRotorcraftGuided()) {
 			// Uses this vehicle's own already-correct landed-state detection directly instead - spins whenever not landed, regardless of vertical motion, stops only once actually landed.
 			return this.ticksSinceGrounded <= GROUNDED_GRACE_TICKS ? 0f : 1f;
 		}
@@ -355,7 +401,8 @@ public class VtolEntity extends AircraftEntity {
 	private void tudursvehiclemod$updateHelicopterModeMovement(VehicleDefinition def) {
 		this.prevPropellerRotation = this.propellerRotation;
 		this.prevOrientation.set(this.orientation);
-		if (this.getControllingPassenger() == null && this.level().isClientSide()) {
+		if ((this.getControllingPassenger() == null || this.tudursvehiclemod$isRotorcraftGuided())
+				&& !(this.getControllingPassenger() instanceof Player) && this.level().isClientSide()) {
 			// Skips this method's own local physics recomputation for an unpiloted VTOL (helicopter mode) on the client, but still applies move() with the current (network-synced) velocity - matching AircraftEntity's own established pattern. Placed AFTER prevOrientation.set(orientation) above so the orientation interpolation baseline still updates every tick (see that field's own doc for the bug this ordering avoids).
 			this.move(MoverType.SELF, this.getDeltaMovement());
 			// TicksSinceGrounded is otherwise never touched at all on the client while this guard is active, leaving getSpinningPartSpeedMultiplier() (read by both the rotor animation and engine sound) stuck reporting "still airborne" forever - kept up to date here too, using isOnGround() as it stands immediately after the move() call just above, without resurrecting this method's own full movement recomputation on the client. Exact same fix as HelicopterEntity's own identical bug.
@@ -420,8 +467,11 @@ public class VtolEntity extends AircraftEntity {
 
 		LivingEntity pilotEntity = getControllingPassenger();
 		Player player = pilotEntity instanceof Player p ? p : null;
+		// As in HelicopterEntity: an addon's RotorcraftGuidance stands in for the pilot (server side, unmanned only).
+		RotorcraftGuidance.Command guidance = this.tudursvehiclemod$pollRotorcraftGuidance(effectivelyGrounded,
+				this.tudursvehiclemod$getScaledMaxSpeed() * def.vtolHoverSpeedFraction(), VTOL_MAX_VERTICAL_SPEED, getThrottle() * 2f - 1f);
 
-		if (player != null) {
+		if (player != null || guidance != null) {
 			// VTOL mode's own vertical throttle is
 			// now driven by the SAME keys as entity.HelicopterEntity's
 			// own identical mechanism (jump to ascend, sneak/descend to
@@ -437,7 +487,7 @@ public class VtolEntity extends AircraftEntity {
 			boolean hasTakenOff = !effectivelyGrounded;
 			float verticalReturnTarget = hasTakenOff ? 0.5f : 0f;
 			float verticalReturnStep = hasTakenOff ? VTOL_THROTTLE_CENTER_SMOOTHING : VTOL_VERTICAL_THROTTLE_STEP * 0.5f;
-			boolean pilotJumping = tudursvehiclemod$isPilotJumping(player);
+			boolean pilotJumping = player != null && tudursvehiclemod$isPilotJumping(player);
 			float throttle = getThrottle();
 			// This vehicle's own vertical throttle logic (helicopter mode) never checked fuel at all, matching HelicopterEntity's own identical bug - letting it keep flying (or even climbing) with an empty tank. Out of fuel, throttle can only ever decrease (autorotation-style controlled descent), regardless of whatever the player is actually pressing.
 			// An engine failure limits the lift as it does any throttle (0.5 a hover) - down like an empty tank once the engine has stopped.
@@ -445,6 +495,10 @@ public class VtolEntity extends AircraftEntity {
 			float verticalBefore = throttle;
 			if (this.tudursvehiclemod$isEngineStopped()) {
 				throttle = Math.max(0f, throttle - VTOL_VERTICAL_THROTTLE_STEP);
+			} else if (guidance != null) {
+				// Towards the commanded climb (0.5 = hover) at the keys' own pace.
+				float lift = Float.isNaN(guidance.climb()) ? 0.5f : (Mth.clamp(guidance.climb(), -1f, 1f) + 1f) / 2f;
+				throttle += Mth.clamp(lift - throttle, -VTOL_VERTICAL_THROTTLE_STEP, VTOL_VERTICAL_THROTTLE_STEP);
 			} else if (pilotJumping && !this.isDescending()) {
 				throttle = Math.min(1f, throttle + VTOL_VERTICAL_THROTTLE_STEP);
 			} else if (this.isDescending() && !pilotJumping) {
@@ -468,7 +522,8 @@ public class VtolEntity extends AircraftEntity {
 			// down. Roll still eases level though, same reasoning as
 			// HelicopterEntity's own copy.
 			if (!effectivelyGrounded) {
-				float newYaw = this.isFreeLook() ? this.getYRot() : player.getYRot();
+				float newYaw = guidance != null ? this.tudursvehiclemod$rotorcraftGuidanceYaw(guidance)
+						: this.isFreeLook() ? this.getYRot() : player.getYRot();
 				float newPitch = stepTowardAngle(this.getXRot(), 0f, this.tudursvehiclemod$getEffectiveTurnSpeed());
 				float newRoll = this.getRoll() + (0f - this.getRoll()) * 0.2f;
 				this.setOrientationFromEuler(newYaw, newPitch, newRoll);
@@ -480,7 +535,7 @@ public class VtolEntity extends AircraftEntity {
 				this.entityData.set(SYNCED_ROLL, newRoll);
 			} else {
 				// Continuously syncs the pilot's own real view yaw to match this vehicle's own fixed facing while grounded (unless they're in free-look, which is explicitly exempt from following the vehicle at all), so by the time this vehicle actually takes off, player.getYaw() is already identical to this.getYaw() - nothing left to snap to, gradually or otherwise.
-				if (!this.isFreeLook() && player.getYRot() != this.getYRot()) {
+				if (player != null && !this.isFreeLook() && player.getYRot() != this.getYRot()) {
 					player.setYRot(this.getYRot());
 					if (player instanceof net.minecraft.server.level.ServerPlayer serverPlayer) {
 						serverPlayer.connection.teleport(
@@ -510,7 +565,8 @@ public class VtolEntity extends AircraftEntity {
 			// matching entity.HelicopterEntity's own identical
 			// mechanism. Same "no independent ground travel while
 			// grounded" reasoning as that copy too.
-			float forwardInput = Mth.clamp(this.getSyncedThrottleInput(), def.reverseThrottle(), 1.0f);
+			float forwardCommand = guidance == null ? this.getSyncedThrottleInput() : Float.isNaN(guidance.forward()) ? 0f : guidance.forward();
+			float forwardInput = Mth.clamp(forwardCommand, def.reverseThrottle(), 1.0f);
 			float lateralInput = this.getSyncedSidewaysInput();
 			double yawRad = Math.toRadians(this.getYRot());
 			Vec3 forward = new Vec3(-Math.sin(yawRad), 0, Math.cos(yawRad));
