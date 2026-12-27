@@ -35,7 +35,7 @@ public final class VehicleModConfig {
 	/** With Distant Horizons: far vehicles are hidden behind its LOD terrain, and drawn after its fade between the game's terrain and its own, which otherwise paints over them (client.farvehicle.FarVehiclePass). Off: drawn with the ordinary entities, showing through the terrain. No effect without DH or while a shader pack is on. */
 	public boolean farVehicleLodOcclusion = true;
 
-	/** From how far (blocks from the camera) vehicles are drawn simplified - less detail, the same parts moving the same way (client.render.SimplifiedVehicleRendering). Goes by this distance alone, not the render distance: the far vehicles over an LOD mod's terrain and ordinary ones alike. 0: never. */
+	/** From how far (blocks from the camera) vehicles are drawn simplified - less detail, the same parts moving the same way (client.render.SimplifiedVehicleRendering). Goes by this distance (as much less while zoomed in as the view is magnified), not the render distance: the far vehicles over an LOD mod's terrain and ordinary ones alike. 0: never. */
 	public int simplifiedVehicleRenderDistance = 256;
 
 	/** Whether VehicleHud still draws in third-person view (default true, matching pre-existing behavior); first person is unaffected either way. */

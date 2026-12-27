@@ -240,7 +240,7 @@
   "gui.tudursvehiclemod.config.far_vehicle_lod_occlusion.tooltip": "(立即生效) (true / false)\n使位于Distant Horizons远景地形后方的远处载具被地形遮挡,并避免其淡化效果(vanillaFadeMode)使远处载具消失。未安装Distant Horizons或启用光影包时无效。若显示异常请关闭。默认开启。",
   "gui.tudursvehiclemod.config.simplified_vehicle_distance": "载具简化显示: 从%s格起",
   "gui.tudursvehiclemod.config.simplified_vehicle_distance.off": "载具简化显示: 关闭",
-  "gui.tudursvehiclemod.config.simplified_vehicle_distance.tooltip": "(立即生效) (关闭 / 128 - 1024)\n距离摄像机超过此距离的载具将以简化的形状渲染,以降低渲染负荷。越远省略的细节越多(屏幕上约小于2像素的细节)。可动部件照常运动。按此距离切换,与区块渲染距离无关(对LOD模组的远处载具和普通载具均适用)。默认值为256。",
+  "gui.tudursvehiclemod.config.simplified_vehicle_distance.tooltip": "(立即生效) (关闭 / 128 - 1024)\n距离摄像机超过此距离的载具将以简化的形状渲染,以降低渲染负荷。越远省略的细节越多(屏幕上约小于2像素的细节)。可动部件照常运动。按此距离切换,与区块渲染距离无关(对LOD模组的远处载具和普通载具均适用)。默认值为256。放大显示时(望远镜等),载具按放大倍率视为更近。",
   "gui.tudursvehiclemod.config.third_person_hud": "第三人称HUD: %s",
   "gui.tudursvehiclemod.config.third_person_hud.tooltip": "(立即生效) (true / false)\n是否在第三人称视角下绘制载具HUD。",
   "gui.tudursvehiclemod.config.camera_distance": "飞机镜头最大距离: %s",

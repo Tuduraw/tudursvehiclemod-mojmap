@@ -2,6 +2,7 @@ package com.example.tudursvehiclemod.client.mixin;
 
 import com.example.tudursvehiclemod.client.farvehicle.FarVehiclePass;
 import com.example.tudursvehiclemod.client.farvehicle.FarVehicleProxies;
+import com.example.tudursvehiclemod.client.render.SimplifiedVehicleRendering;
 import com.example.tudursvehiclemod.entity.AbstractVehicleEntity;
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
@@ -70,6 +71,7 @@ public abstract class LevelRendererFarVehicleMixin {
 	@Inject(method = "renderLevel", at = @At("HEAD"))
 	private void tudursvehiclemod$beginFarVehicles(GraphicsResourceAllocator allocator, DeltaTracker deltaTracker, boolean renderBlockOutline, Camera camera, Matrix4f viewRotation, Matrix4f projection, Matrix4f cullingProjection, GpuBufferSlice fog, Vector4f fogColor, boolean renderSky, CallbackInfo ci) {
 		FarVehiclePass.beginFrame(projection);
+		SimplifiedVehicleRendering.beginFrame(projection);
 	}
 
 	/** The end of the main pass (its body, a lambda of addMainPass()): after the terrain, the ordinary entities and the water - and so after everything Distant Horizons does to them - and before clouds and weather. */

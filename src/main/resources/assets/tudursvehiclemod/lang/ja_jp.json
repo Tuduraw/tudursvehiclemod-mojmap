@@ -240,7 +240,7 @@
   "gui.tudursvehiclemod.config.far_vehicle_lod_occlusion.tooltip": "(即時反映) (true / false)\nDistant Horizonsの遠景の地形の向こうにいる遠方の機体を、地形に隠れるように描画します。Distant Horizonsのフェード(vanillaFadeMode)で遠方の機体が消えることも防ぎます。Distant Horizonsがない場合と、シェーダーパックの使用中は効果がありません。表示に問題がある場合はオフにしてください。初期値はオンです。",
   "gui.tudursvehiclemod.config.simplified_vehicle_distance": "機体の簡易表示: %sブロックから",
   "gui.tudursvehiclemod.config.simplified_vehicle_distance.off": "機体の簡易表示: オフ",
-  "gui.tudursvehiclemod.config.simplified_vehicle_distance.tooltip": "(即時反映) (オフ / 128 - 1024)\nカメラからこの距離より遠くの機体を、形状を簡略化して描画し、描画の負荷を下げます。遠いほど細部を省きます(画面上で約2ピクセルより小さい細部)。可動部はそのまま動きます。チャンクの描画距離とは関係なく、この距離で切り替わります(LOD mod向けの遠方の機体にも、通常の機体にも適用)。初期値は256です。",
+  "gui.tudursvehiclemod.config.simplified_vehicle_distance.tooltip": "(即時反映) (オフ / 128 - 1024)\nカメラからこの距離より遠くの機体を、形状を簡略化して描画し、描画の負荷を下げます。遠いほど細部を省きます(画面上で約2ピクセルより小さい細部)。可動部はそのまま動きます。チャンクの描画距離とは関係なく、この距離で切り替わります(LOD mod向けの遠方の機体にも、通常の機体にも適用)。初期値は256です。拡大表示中(望遠鏡など)は、拡大した分だけ近くにあるものとして扱います。",
   "gui.tudursvehiclemod.config.third_person_hud": "三人称HUD: %s",
   "gui.tudursvehiclemod.config.third_person_hud.tooltip": "(即時反映) (true / false)\n三人称視点で乗り物HUDを描画するかどうかです。",
   "gui.tudursvehiclemod.config.camera_distance": "航空機カメラの最大距離: %s",
