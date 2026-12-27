@@ -313,10 +313,6 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 		if (guidance != null && this.tudursvehiclemod$getExternalMotionController() != null) {
 			throw new IllegalStateException("AircraftGuidance cannot be installed together with an ExternalMotionController");
 		}
-		if (guidance == null && this.guidance != null && !(this.getControllingPassenger() instanceof Player)) {
-			// The control surfaces it was moving go back to neutral.
-			this.setSyncedSidewaysInput(0f);
-		}
 		this.guidance = guidance;
 	}
 
@@ -342,10 +338,10 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 		if (this.tudursvehiclemod$isCarrierPlayerControlled()) {
 			return BuiltInAutopilot.CARRIER_PLAYER;
 		}
-		if (this.carrierMothershipUuid != null || this.carrierGlideMinSpeed > 0f) {
+		if (this.carrierMothershipUuid != null && !this.carrierGlideEnded || this.carrierGlideMinSpeed > 0f) {
 			return BuiltInAutopilot.CARRIER;
 		}
-		if (this.casWaypointOverride != null) {
+		if (this.casWaypointOverride != null && !this.carrierGlideEnded) {
 			return BuiltInAutopilot.CAS_ROUTE;
 		}
 		if (this.droneLandingCenter != null) {
@@ -357,10 +353,10 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 		return super.tudursvehiclemod$getBuiltInAutopilot();
 	}
 
-	/** A CAS aircraft, and one launched by a carrier, belong to what called/launched them until recovered. */
+	/** A CAS aircraft, and one launched by a carrier, belong to what called/launched them until recovered - or until its landing glide was given up (tudursvehiclemod$checkCarrierGlideStillHeadingHome()). */
 	@Override
 	public boolean tudursvehiclemod$isOwnedByMothership() {
-		return this.carrierMothershipUuid != null || this.casWaypointOverride != null;
+		return !this.carrierGlideEnded && (this.carrierMothershipUuid != null || this.casWaypointOverride != null);
 	}
 
 	/** Also ends a Drone Center landing route (where it is - no landing), the formation place and the combat lock. */
@@ -387,11 +383,9 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 	}
 
 	/** This tick's command from the installed AircraftGuidance, or null when it doesn't fly the aircraft this tick (see AircraftGuidance's doc for when). Server side. */
-	private AircraftGuidance.Command tudursvehiclemod$pollGuidance(VehicleDefinition def, Player player, boolean bellyLanded) {
+	private AircraftGuidance.Command tudursvehiclemod$pollGuidance(VehicleDefinition def, boolean bellyLanded) {
 		AircraftGuidance current = this.guidance;
-		if (current == null || this.level().isClientSide() || player != null || bellyLanded
-				|| this.tudursvehiclemod$isDestroyed() || this.tudursvehiclemod$getExternalMotionController() != null
-				|| this.tudursvehiclemod$isOnBuiltInAutopilot()) {
+		if (current == null || bellyLanded || !this.tudursvehiclemod$isFreeForGuidance()) {
 			return null;
 		}
 		float maxSpeed = this.tudursvehiclemod$getEffectiveMaxSpeed()
@@ -911,7 +905,7 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 		this.wasPiloted = player != null;
 
 		// An addon's AircraftGuidance stands in for the pilot (server side, unmanned only): its command goes in where a player's throttle and stick input do below, and nothing else of the physics changes.
-		AircraftGuidance.Command guidanceCommand = this.tudursvehiclemod$pollGuidance(def, player, bellyLanded);
+		AircraftGuidance.Command guidanceCommand = this.tudursvehiclemod$pollGuidance(def, bellyLanded);
 
 		float throttle;
 		boolean standby = this.tudursvehiclemod$isStandby();
@@ -2196,6 +2190,8 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 	private static final int CARRIER_GLIDE_ORPHAN_TICKS = 100;
 	/** Beyond this horizontal distance (blocks) from its carrier, an aircraft on the ground or water is not on that carrier's deck. */
 	private static final double CARRIER_GLIDE_AWAY_DISTANCE = 192.0;
+	/** The final glide was given up: this aircraft is no longer landing, on any autopilot of this mod or its launcher's - an unmanned aircraft like any other, though it can still be recovered if it gets to its carrier after all. Its route and carrier are kept for that, and for a player flying it from there. */
+	private boolean carrierGlideEnded;
 	/** Ticks the glide's carrier has been missing in a row (server side, not saved). */
 	private int carrierGlideOrphanTicks;
 
@@ -2234,6 +2230,7 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 	private void tudursvehiclemod$endCarrierGlide() {
 		this.carrierGlideMinSpeed = 0f;
 		this.carrierGlideOrphanTicks = 0;
+		this.carrierGlideEnded = true;
 	}
 
 	/** A landing waypoint's own speed% as a throttle fraction; CARRIER_LANDING_CRUISE_SPEED_FRACTION (the old fixed 30%) only for a value that is not positive (0 or negative in the speed% column), so a bad entry cannot stall the approach; values above 100% are capped at full throttle. CarrierLaunchWaypoint's own parser does not bound the speed% column itself, which is why both ends are handled here. */
@@ -2341,6 +2338,7 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 			}
 			this.carrierLandingWaypointIndex = view.getIntOr("CarrierLandingWaypointIndex", 0);
 			this.carrierGlideMinSpeed = view.getFloatOr("CarrierGlideMinSpeed", 0.0f);
+			this.carrierGlideEnded = view.getBooleanOr("CarrierGlideEnded", false);
 			this.entityData.set(CARRIER_PLAYER_CONTROLLED, view.getBooleanOr("CarrierPlayerControlled", false));
 			this.carrierLaunchedAgainstTarget = view.getBooleanOr("CarrierLaunchedAgainstTarget", false);
 			String designatedTargetUuidString = view.getStringOr("CarrierLaunchDesignatedTargetUuid", "");
@@ -2449,6 +2447,7 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 			view.putString("CarrierLandingWaypoints", landingWaypointsBuilder.toString());
 			view.putInt("CarrierLandingWaypointIndex", this.carrierLandingWaypointIndex);
 			view.putFloat("CarrierGlideMinSpeed", this.carrierGlideMinSpeed);
+			view.putBoolean("CarrierGlideEnded", this.carrierGlideEnded);
 			view.putBoolean("CarrierPlayerControlled", this.entityData.get(CARRIER_PLAYER_CONTROLLED));
 			view.putBoolean("CarrierLaunchedAgainstTarget", this.carrierLaunchedAgainstTarget);
 			if (this.carrierLaunchDesignatedTargetUuid != null) {
@@ -3074,7 +3073,7 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 				continue;
 			}
 			// Only while it is still on its way to its FIRST landing waypoint: once it has reached it (or, with a single landing waypoint, is already gliding in), the next aircraft may start - landings overlap, which shortens recovering a whole formation and keeps the queue moving even if an aircraft fails to land, while the aircraft are still spread out along the approach rather than bunched together.
-			if (other.carrierReturning && other.carrierLandingWaypointIndex == 0 && other.carrierGlideMinSpeed <= 0f) {
+			if (other.carrierReturning && other.carrierLandingWaypointIndex == 0 && other.carrierGlideMinSpeed <= 0f && !other.carrierGlideEnded) {
 				return false;
 			}
 			if (other.carrierWaitingToLand && other.carrierFormationIndex < this.carrierFormationIndex) {
@@ -3910,7 +3909,7 @@ public class AircraftEntity extends AbstractVehicleEntity implements FreeCameraV
 		super.tick();
 		if (!this.level().isClientSide()) {
 			// Published after the movement update, which is not reached at all in some states (a VTOL in helicopter mode, a transition) - so the flag also drops there.
-			this.entityData.set(CARRIER_LANDING, this.carrierReturning || this.carrierWaitingToLand || this.carrierGlideMinSpeed > 0f);
+			this.entityData.set(CARRIER_LANDING, !this.carrierGlideEnded && (this.carrierReturning || this.carrierWaitingToLand || this.carrierGlideMinSpeed > 0f));
 			if (this.carrierGlideMinSpeed > 0f) {
 				this.tudursvehiclemod$checkCarrierGlideStillHeadingHome();
 			}

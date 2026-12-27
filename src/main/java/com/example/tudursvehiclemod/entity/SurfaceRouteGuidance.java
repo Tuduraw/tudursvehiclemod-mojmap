@@ -58,8 +58,11 @@ public class SurfaceRouteGuidance implements SurfaceGuidance {
 
 	/** A submarine's depth to hold, blocks below the surface; 0 surfaces it, NaN (the default) leaves its depth alone. Cars and ships ignore it. */
 	public SurfaceRouteGuidance setDepth(float blocksBelowSurface) {
-		this.depth = blocksBelowSurface;
-		this.navigator = null;
+		if (Float.compare(this.depth, blocksBelowSurface) != 0) {
+			// A new depth starts afresh; the same one set again (each tick, say) keeps what has been found on the way.
+			this.depth = blocksBelowSurface;
+			this.navigator = null;
+		}
 		return this;
 	}
 

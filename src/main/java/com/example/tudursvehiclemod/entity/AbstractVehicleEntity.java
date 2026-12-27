@@ -2134,6 +2134,12 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		return GuidanceKind.NONE;
 	}
 
+	/** Whether an installed guidance may be asked this tick, whichever kind: on the server, nobody at the controls, not destroyed, and nothing else (an ExternalMotionController, this mod's own autopilots) moving the vehicle. */
+	protected final boolean tudursvehiclemod$isFreeForGuidance() {
+		return !this.level().isClientSide() && !(this.getControllingPassenger() instanceof Player) && !this.tudursvehiclemod$isDestroyed()
+				&& this.externalMotionController == null && !this.tudursvehiclemod$isOnBuiltInAutopilot();
+	}
+
 	/** Whether any guidance is installed (set, whether or not it is being asked right now) - an ExternalMotionController can't be installed alongside one. */
 	protected boolean tudursvehiclemod$hasGuidanceInstalled() {
 		return this.surfaceGuidance != null || this.rotorcraftGuidance != null;
@@ -2180,9 +2186,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 	/** This tick's command from the installed RotorcraftGuidance, or null when it doesn't fly the vehicle this tick (see its doc for when). Its sideways part is also set as this vehicle's left/right input, which leans it and shows on its controls. Server side; called by the helicopter physics. lift: the vertical throttle as a climb fraction (-1 to 1). */
 	protected RotorcraftGuidance.Command tudursvehiclemod$pollRotorcraftGuidance(boolean grounded, float maxSpeed, double maxClimbSpeed, float lift) {
 		RotorcraftGuidance current = this.rotorcraftGuidance;
-		if (current == null || this.level().isClientSide() || this.getControllingPassenger() instanceof Player
-				|| this.tudursvehiclemod$isDestroyed() || this.externalMotionController != null
-				|| this.tudursvehiclemod$getBuiltInAutopilot() != BuiltInAutopilot.NONE) {
+		if (current == null || !this.tudursvehiclemod$isFreeForGuidance()) {
 			return null;
 		}
 		Vec3 velocity = this.getDeltaMovement();
@@ -2408,9 +2412,7 @@ public abstract class AbstractVehicleEntity extends Entity implements MeshedEnti
 		}
 		SurfaceGuidance current = this.surfaceGuidance;
 		SurfaceGuidance.Command command = null;
-		if (current != null && !(this.getControllingPassenger() instanceof Player) && !this.tudursvehiclemod$isDestroyed()
-				&& !this.tudursvehiclemod$isSinking() && this.externalMotionController == null
-				&& this.tudursvehiclemod$getBuiltInAutopilot() == BuiltInAutopilot.NONE) {
+		if (current != null && !this.tudursvehiclemod$isSinking() && this.tudursvehiclemod$isFreeForGuidance()) {
 			float signedSpeed = this.tudursvehiclemod$getSignedForwardSpeed(this.getDeltaMovement());
 			float throttleCap = this.tudursvehiclemod$isEngineStopped() ? 0f : this.tudursvehiclemod$getEngineThrottleCap();
 			SurfaceGuidance.State state = new SurfaceGuidance.State(signedSpeed, this.tudursvehiclemod$guidanceMaxSpeed(def),

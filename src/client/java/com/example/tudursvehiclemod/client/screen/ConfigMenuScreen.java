@@ -245,6 +245,11 @@ public class ConfigMenuScreen extends Screen {
 						: config.farVehicleRenderDistance >= 512 ? 1024 : 512));
 
 		entries.add(new ConfigEntry(
+				tudursvehiclemod$toggleLabel("gui.tudursvehiclemod.config.far_vehicle_lod_occlusion", config.farVehicleLodOcclusion),
+				"gui.tudursvehiclemod.config.far_vehicle_lod_occlusion.tooltip",
+				() -> config.farVehicleLodOcclusion = !config.farVehicleLodOcclusion));
+
+		entries.add(new ConfigEntry(
 				config.simplifiedVehicleRenderDistance <= 0
 						? Component.translatable("gui.tudursvehiclemod.config.simplified_vehicle_distance.off")
 						: Component.translatable("gui.tudursvehiclemod.config.simplified_vehicle_distance", config.simplifiedVehicleRenderDistance),
