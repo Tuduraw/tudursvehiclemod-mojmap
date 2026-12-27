@@ -46,8 +46,8 @@ public final class ClientDefinitions {
 	private static final int CHAT_NAME_LIMIT = 3;
 
 	@Nullable
-	private static DefinitionFingerprintPayload serverFingerprint;
-	private static boolean loadedForRemote;
+	private static volatile DefinitionFingerprintPayload serverFingerprint;
+	private static volatile boolean loadedForRemote;
 
 	private ClientDefinitions() {
 	}
@@ -55,10 +55,11 @@ public final class ClientDefinitions {
 	/** Called from VehicleModClient. */
 	static void register() {
 		net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> onJoin(client));
-		net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> {
+		net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+			// Right here, on the network thread: a task queued for the client can be lost, as the game empties its queue on leaving a world.
 			serverFingerprint = null;
 			loadedForRemote = false;
-		}));
+		});
 		net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.registerGlobalReceiver(DefinitionFingerprintPayload.ID,
 				(payload, context) -> context.client().execute(() -> onServerFingerprint(context.client(), payload)));
 	}

@@ -223,5 +223,11 @@ public final class FarVehicleSync {
 				context.server().execute(() -> onRequest(context.player(), payload.distance())));
 		net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> onDisconnect(handler.player));
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(FarVehicleSync::onEndServerTick);
+		// Singleplayer: nothing of one world is kept into the next.
+		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+			REQUESTED.clear();
+			TICKING.clear();
+			TICKING_PROJECTILES.clear();
+		});
 	}
 }

@@ -13,6 +13,7 @@ import java.util.Set;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
@@ -71,6 +72,8 @@ public final class FarVehicleProxies {
 	private static ClientLevel proxyLevel;
 	/** The distance last asked of the server (-1: nothing asked yet on this connection). */
 	private static int requestedDistance = -1;
+	/** The connection it was asked on. Each new one is asked afresh by comparing this, not by a reset on leaving: the disconnect event comes on the network thread, and a task queued from there can be lost - the game empties the client's queue as it leaves a world - after which no later world was ever asked. */
+	private static ClientPacketListener requestedOn;
 
 	/** Ticks over which a correction from a new report is eased away. */
 	private static final double CORRECTION_TICKS = 5.0;
@@ -78,7 +81,6 @@ public final class FarVehicleProxies {
 	public static void register() {
 		ClientPlayNetworking.registerGlobalReceiver(FarVehicleSnapshotPayload.ID, (payload, context) ->
 				context.client().execute(() -> onSnapshot(context.client(), payload)));
-		net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(FarVehicleProxies::reset));
 		net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(FarVehicleProxies::onEndClientTick);
 		// A far vehicle coming into entity range: the real one carries on with the parts as its stand-in had them (AbstractVehicleEntity.tudursvehiclemod$setPendingFarPartsSource()).
 		net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientEntityEvents.ENTITY_LOAD.register((entity, level) -> {
@@ -96,6 +98,7 @@ public final class FarVehicleProxies {
 		PROJECTILES.clear();
 		proxyLevel = null;
 		requestedDistance = -1;
+		requestedOn = null;
 	}
 
 	/** Whether this client draws far vehicles at all (its own setting). */
@@ -257,7 +260,14 @@ public final class FarVehicleProxies {
 
 	private static void onEndClientTick(Minecraft client) {
 		if (client.level == null || client.player == null) {
+			if (client.getConnection() == null && (proxyLevel != null || requestedOn != null)) {
+				reset();
+			}
 			return;
+		}
+		if (client.getConnection() != requestedOn) {
+			reset();
+			requestedOn = client.getConnection();
 		}
 		// Ask the server (again) when the setting changes - on joining too.
 		int wanted = enabled() ? distance() : 0;
